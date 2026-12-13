@@ -160,6 +160,7 @@ def native_cases():
     yield Case("thread-pointer", tuple(setup() + [
         mov(4, 0x1234), 0xd51bd044, 0xd53bd045, 0xd53bd05f, 0xd51bd05f, 0xd53bd046, *end(0),
     ]), bytes(MEMORY_SIZE))
+    yield floating_point_case()
     yield Case("stdio-abi", tuple(setup() + [
         0x3dc0039f,  # LDR Q31,[X28]
         0x3d80079f,  # STR Q31,[X28,#16]
@@ -181,6 +182,39 @@ def native_cases():
         0xd503233f, 0xd50323bf,  # PACIASP/AUTIASP preserve LR without FEAT_PAuth.
         *end(0),
     ]), bytes(range(MEMORY_SIZE // 2)) * 2)
+
+
+def floating_point_case():
+    def quad(reg, offset, load=True):
+        return 0x3d800380 | load << 22 | (offset // 16) << 10 | reg
+
+    def compare(left, right=0, *, wide=True, signal=False, zero=False):
+        return 0x1e202000 | wide << 22 | right << 16 | left << 5 | signal << 4 | zero << 3
+
+    operands = struct.pack("<8Q", 0xbff0000000000000, 0x1234567887654321,
+                           0x3ff0000000000000, 0xffeeddccbbaa0099,
+                           0x7ff8000000000001, 0x7ff0000000000001,
+                           0x8000000000000000, 1)
+    words = setup() + [
+        quad(0, 0), quad(1, 16), quad(2, 32), quad(3, 48),
+        0x9e660005, 0x9eae0006, 0x9e6700a4, 0x9eaf00c4, quad(4, 64, False),
+        0x1e260007, 0x1e2700e4, quad(4, 80, False),
+        0x1e604004, quad(4, 96, False),       # FMOV D4,D0
+        0x1e204024, quad(4, 112, False),      # FMOV S4,S1
+        0x4ea11c04, quad(4, 128, False),      # ORR V4.16B,V0.16B,V1.16B
+        0x0ea11c04, quad(4, 144, False),      # ORR V4.8B,V0.8B,V1.8B
+        0xd53b4407, 0xd51b443f,             # Read default FPCR and clear FPSR.
+        compare(0, 1), compare(1, 0), compare(3, zero=True),
+        compare(2, 1), 0xd53b4428,          # Quiet NaN leaves IOC clear.
+        compare(2, 1, signal=True), 0xd53b4429,
+        compare(0, 0), 0xd53b442a,          # IOC remains sticky.
+        0xd51b443f, 0x9eae0045, 0x9e6700a4, compare(4, 1), 0xd53b442b,
+        mov(5, 1), 0x1e2700a4, compare(4, wide=False, zero=True), # Positive subnormal.
+        mov(5, 0x7f80, 1), 0x1e2700a4, compare(4, wide=False, zero=True), # +infinity.
+        mov(5, 0xffff), 0xd51b4425, 0xd53b442c,
+        *end(0),
+    ]
+    return Case("floating-point-abi", tuple(words), operands.ljust(MEMORY_SIZE, b"\x00"))
 
 
 def writeback_case():

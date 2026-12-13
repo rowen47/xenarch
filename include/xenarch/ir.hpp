@@ -136,6 +136,12 @@ struct VectorTransfer {
     std::uint8_t bytes;
     bool load;
 };
+struct VectorMove { Reg general; std::uint8_t vector, offset, bytes; bool to_vector; };
+struct VectorOr { std::uint8_t destination, left, right, bytes; };
+struct ScalarMove { std::uint8_t destination, source, bytes; };
+enum class FpRegisterAccess : std::uint8_t { read_control, read_status, write_status };
+struct FpRegister { Reg general; FpRegisterAccess access; };
+struct FpCompare { std::uint8_t left, right, bytes; bool zero, signal_all_nans; };
 struct Exclusive {
     Reg result, base, data;
     std::uint8_t bytes;
@@ -146,6 +152,7 @@ struct Exclusive {
 enum class Effect { fence, environment_call, breakpoint, clear_exclusive };
 using Operation = std::variant<Integer, ProductQuotient, MultiplyAdd, Insert, BitField, PcRelative,
                                Load, Store, Pair, Branch, FlagBranch, TestBranch, Select, Jump, ThreadPointer,
-                               BitTransform, VectorTransfer, Exclusive, FlagCompare, ExtractPair, Effect>;
+                               BitTransform, VectorTransfer, VectorMove, VectorOr, ScalarMove, FpRegister, FpCompare,
+                               Exclusive, FlagCompare, ExtractPair, Effect>;
 
 }

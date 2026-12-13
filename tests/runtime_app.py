@@ -104,7 +104,7 @@ def scenarios():
         "cat": [(("-u", "--", "payload.bin", "other.txt"), 0), (("missing", "other.txt"), 1)],
         "cksum": [(("payload.bin", "other.txt"), 0), (("missing",), 1)],
         "wc": [(("-lwc", "lines.txt", "other.txt"), 0), (("missing",), 1)],
-        "sort": [(("-ru", "lines.txt"), 0), (("-c", "lines.txt"), 1)],
+        "sort": [(("-ru", "lines.txt"), 0), (("-c", "lines.txt"), 1), (("-n", "numbers.txt"), 0)],
         "runtime": [(("number.txt",), 0)],
     }
 
@@ -134,8 +134,6 @@ def main(executable, rv_qemu, arm_qemu, archives, packages, directory):
         extract_runtime(packages / target.package, target.checksum, {target.libgcc: libgcc})
         staging = inputs(work)
         cases = scenarios()
-        if target.arch == "riscv64":
-            cases["sort"].append((("-n", "numbers.txt"), 0))
         for name, source in [*upstream(sbase), ("runtime", [ROOT / "tests/c_guest/musl-runtime.c"])]:
             fixture = build(name, source, libgcc)
             verify(executable, qemu, target, fixture, staging, cases[name])

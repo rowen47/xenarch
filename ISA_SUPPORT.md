@@ -69,6 +69,7 @@ width restrictions and reserved subencodings are checked during decoding.
 | Control | B, BL, B.cond, BR, BLR, RET, CBZ/CBNZ, TBZ/TBNZ |
 | Addresses and memory | ADR, ADRP, integer LDR/STR with unsigned, unscaled, register, pre- or post-index addressing, supported signed loads, integer literal loads, and W/X LDP/STP. Excludes writeback aliases with constrained results. |
 | ABI register transfers | D/Q LDR and STR with unsigned, unscaled, indexed or writeback addressing |
+| Floating-point and SIMD subset | S/D scalar FMOV, W/S and X/D bit moves, X moves to and from the upper D lane, and vector ORR 8B/16B. S/D FCMP and FCMPE accept a register or zero. MRS FPCR reads the default profile, and MRS/MSR FPSR expose cumulative status. |
 | Exclusives | W/X LDXR, LDAXR, STXR and STLXR. Constrained status/data and status/base aliases are rejected. |
 | Environment | NOP, BRK, SVC #0, MRS/MSR of TPIDR_EL0, CLREX and DMB ISH. BTI, PACIASP and AUTIASP use their architectural hint behavior with guarded pages and pointer authentication absent. |
 

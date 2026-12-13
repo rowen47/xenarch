@@ -245,8 +245,39 @@ std::optional<ir::Operation> decode(std::uint32_t word) {
     }
     if ((word & 0xffffffe0U) == 0xd53bd040U) return ThreadPointer{rd, false}; // MRS TPIDR_EL0
     if ((word & 0xffffffe0U) == 0xd51bd040U) return ThreadPointer{rd, true};  // MSR TPIDR_EL0
+    if ((word & 0xffffffe0U) == 0xd53b4400U) return FpRegister{rd, FpRegisterAccess::read_control};
+    if ((word & 0xffffffe0U) == 0xd53b4420U) return FpRegister{rd, FpRegisterAccess::read_status};
+    if ((word & 0xffffffe0U) == 0xd51b4420U) return FpRegister{rd, FpRegisterAccess::write_status};
     if ((word & 0x7ffffc00U) == 0x5ac00000U) return BitTransform{rd, rn, width, BitTransformKind::reverse};
     if ((word & 0x7ffffc00U) == 0x5ac01000U) return BitTransform{rd, rn, width, BitTransformKind::count_leading_zero};
+    const auto vector_move = [&](bool to_vector, std::uint8_t bytes, std::uint8_t offset) {
+        return VectorMove{to_vector ? rn : rd, static_cast<std::uint8_t>(field(word, to_vector ? 0 : 5, 5)),
+                          offset, bytes, to_vector};
+    };
+    switch (word & 0xfffffc00U) {
+    case 0x1e260000U: return vector_move(false, 4, 0);
+    case 0x1e270000U: return vector_move(true, 4, 0);
+    case 0x9e660000U: return vector_move(false, 8, 0);
+    case 0x9e670000U: return vector_move(true, 8, 0);
+    case 0x9eae0000U: return vector_move(false, 8, 8);
+    case 0x9eaf0000U: return vector_move(true, 8, 8);
+    default: break;
+    }
+    const auto vd = static_cast<std::uint8_t>(field(word, 0, 5));
+    const auto vn = static_cast<std::uint8_t>(field(word, 5, 5));
+    const auto vm = static_cast<std::uint8_t>(field(word, 16, 5));
+    if ((word & 0xbfe0fc00U) == 0x0ea01c00U) {
+        return VectorOr{vd, vn, vm, static_cast<std::uint8_t>(field(word, 30) ? 16 : 8)};
+    }
+    if ((word & 0xffbffc00U) == 0x1e204000U) {
+        return ScalarMove{vd, vn, static_cast<std::uint8_t>(field(word, 22) ? 8 : 4)};
+    }
+    if ((word & 0xffa0fc07U) == 0x1e202000U) {
+        const bool zero = field(word, 3) != 0;
+        if (zero && vm != 0) return {};
+        return FpCompare{vn, vm, static_cast<std::uint8_t>(field(word, 22) ? 8 : 4),
+                         zero, field(word, 4) != 0};
+    }
     if (word == 0xd4000001U) return Effect::environment_call;
     if ((word & 0xffe0001fU) == 0xd4200000U) return Effect::breakpoint;
     if (word == 0xd503201fU) return Effect::fence;

@@ -192,3 +192,11 @@ independent reservation and guard-fault probes. Local leak detection was
 disabled. Pinned QEMU passed 44 AArch64 cases, 76 RV64 instruction cases
 on both the interpreter and native backends, and 41 RV64 native block runs.
 The 72 CLI runs, 95 adapted signatures and both compiled workloads passed.
+
+## AArch64 numeric sort
+
+The original sbase numeric sort matched QEMU for the signed integer file on
+both targets. AArch64 stepped through 47 cases and verified 155 multi-step
+native exits. The scalar FP fixture exposes vector values through checked
+stores and cumulative FPSR through register moves. It covers quiet and
+signaling NaNs, signed zero, subnormals, infinity, and both scalar widths.

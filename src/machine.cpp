@@ -2,6 +2,7 @@
 
 #include "xenarch/bits.hpp"
 
+#include <algorithm>
 #include <bit>
 #include <iomanip>
 #include <limits>
@@ -217,6 +218,27 @@ std::uint64_t bit_transform(const BitTransform& op, std::uint64_t value) {
     return reversed;
 }
 
+void compare_float(Cpu& cpu, const FpCompare& op) {
+    const auto left = little_endian(std::span(cpu.vectors[op.left]).first(op.bytes));
+    const auto right = op.zero ? 0 : little_endian(std::span(cpu.vectors[op.right]).first(op.bytes));
+    const auto sign = std::uint64_t{1} << (op.bytes * 8 - 1);
+    const auto infinity = op.bytes == 4 ? std::uint64_t{0x7f800000} : std::uint64_t{0x7ff0000000000000};
+    const auto quiet_bit = std::uint64_t{1} << (op.bytes == 4 ? 22 : 51);
+    const auto lm = left & (sign - 1), rm = right & (sign - 1);
+    const bool left_nan = lm > infinity, right_nan = rm > infinity;
+    if (left_nan || right_nan) {
+        if (op.signal_all_nans || (left_nan && (lm & quiet_bit) == 0) ||
+            (right_nan && (rm & quiet_bit) == 0)) cpu.fpsr |= 1; // Invalid operation, cumulative.
+        cpu.nzcv = 3;
+    } else if (left == right || (lm == 0 && rm == 0)) {
+        cpu.nzcv = 6;
+    } else {
+        const bool negative = (left & sign) != 0;
+        const bool less = ((left ^ right) & sign) != 0 ? negative : (negative ? lm > rm : lm < rm);
+        cpu.nzcv = less ? 8 : 2;
+    }
+}
+
 std::optional<Fault> target_fault(std::uint64_t target, unsigned alignment) {
     if (target % alignment != 0) return Fault{Cause::instruction_misaligned, target};
     return {};
@@ -376,6 +398,38 @@ std::optional<Fault> apply(Machine& machine, const Instruction& instruction, uns
                 return Fault{Cause::store_access, address};
             }
             if (op.address.update != AddressUpdate::none) cpu.set_reg(op.base.index, updated);
+        } else if constexpr (std::is_same_v<T, VectorMove>) {
+            auto& vector = cpu.vectors[op.vector];
+            const auto lane = std::span(vector).subspan(op.offset, op.bytes);
+            if (op.to_vector) {
+                if (op.offset == 0) vector.fill(0);
+                put_bytes(lane, cpu.reg(op.general.index));
+            } else {
+                cpu.set_reg(op.general.index, little_endian(lane));
+            }
+        } else if constexpr (std::is_same_v<T, VectorOr>) {
+            std::array<std::uint8_t, 16> value{};
+            for (unsigned i = 0; i < op.bytes; ++i) {
+                value[i] = cpu.vectors[op.left][i] | cpu.vectors[op.right][i];
+            }
+            cpu.vectors[op.destination] = value;
+        } else if constexpr (std::is_same_v<T, ScalarMove>) {
+            std::array<std::uint8_t, 16> value{};
+            std::ranges::copy(std::span(cpu.vectors[op.source]).first(op.bytes), value.begin());
+            cpu.vectors[op.destination] = value;
+        } else if constexpr (std::is_same_v<T, FpRegister>) {
+            switch (op.access) {
+            case FpRegisterAccess::read_control:
+                // The supported process profile fixes FPCR to its startup value.
+                cpu.set_reg(op.general.index, 0);
+                break;
+            case FpRegisterAccess::read_status: cpu.set_reg(op.general.index, cpu.fpsr); break;
+            case FpRegisterAccess::write_status:
+                cpu.fpsr = static_cast<std::uint32_t>(cpu.reg(op.general.index)) & 0xf800009fU;
+                break;
+            }
+        } else if constexpr (std::is_same_v<T, FpCompare>) {
+            compare_float(cpu, op);
         } else if constexpr (std::is_same_v<T, Exclusive>) {
             const auto address = cpu.reg(op.base.index);
             auto& memory = machine.memory;

@@ -212,3 +212,15 @@
 - In five interleaved sort samples, native medians fell from 1,365.75 to
   41.80 ms on RV64 and from 1,265.03 to 46.74 ms on AArch64. RV64
   freestanding graph time was 4% higher than `62022b0` in the same run.
+
+## v0.2 AArch64 numeric sort
+
+- The process cache checkpoint `a7a22d9` passed hosted CI.
+- Signed integer `sbase sort -n` now matches pinned QEMU on AArch64 and
+  RV64 across all backends. AArch64 gained scalar and lane bit moves,
+  vector ORR, FCMP/FCMPE and bounded FP environment access to run the
+  actual musl and libgcc path.
+- Pinned QEMU lockstep verified 47 cases, including vector results,
+  unordered comparisons, signed zero, subnormals, infinity and sticky
+  invalid-operation flags. Fractional parsing still reaches unsupported
+  vector initialization and arithmetic paths.

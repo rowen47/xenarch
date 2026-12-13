@@ -14,12 +14,14 @@ source is changed.
 | `cksum`, multiple input files and missing file | Pass | Pass |
 | `wc -lwc`, multiple text files and missing file | Pass | Pass |
 | `sort -ru` and `sort -c`, lexical sort and disorder diagnostic | Pass | Pass |
-| `sort -n`, signed decimal integers | Pass | Stops at `FMOV D0,X2` (`0x9e670040`) in libgcc's `__floatsitf` |
+| `sort -n`, signed decimal integer fixture | Pass | Pass |
 | `musl-runtime.c`, calloc/realloc/free and integer fscanf/printf | Pass | Pass |
 
 Pass means all three Xenarch backends match pinned QEMU on stderr, stdout
-and status. The table covers the listed invocations. Reproduce the AArch64
-numeric path with `build/xenarch --linux --file numbers.txt build/runtime-app/aarch64/numbers.txt build/runtime-app/aarch64/sort.elf -n numbers.txt`.
+and status. The table covers the listed invocations. The AArch64 numeric
+fixture uses libgcc for intermediate arithmetic and Xenarch for the ABI
+moves and final scalar comparison. A fractional and exponential fixture
+still reaches `MOVI V2.2D,#0` (`0x6f00e402`) in musl's decimal parser.
 
 The optional target expects `rv-compiler.deb` and `arm-libgcc.deb` under
 `build-tools/runtime` (`RUNTIME_PACKAGES` overrides it). The runner verifies
