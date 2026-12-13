@@ -432,6 +432,38 @@ void compressed_instructions() {
     check(std::holds_alternative<LoadError>(load_elf(bytes)));
 }
 
+void aarch64_memory_boundaries() {
+    constexpr std::uint64_t address = 0x30000;
+    // ADD SP,SP,#8 keeps LDR naturally aligned but violates the SP policy.
+    auto stack = program({0x910023ff, 0xf94003e0});
+    stack.profile = GuestProfile::aarch64;
+    check(stack.memory.map(address, 16, r));
+    stack.cpu.set_reg(32, address);
+    stack.cpu.set_reg(1, 47);
+    const auto result = run_selected(stack, {.instruction_limit = 2});
+    fault_is(result, Cause::load_misaligned, address + 8);
+    check(result.retired == 1 && stack.cpu.pc == base + 4 && stack.cpu.reg(1) == 47);
+#if defined(__linux__) && defined(__x86_64__)
+    if (backend == Backend::native) {
+        check(result.native_retired == 1 && result.native_memory_retired == 0 &&
+              result.native_guard_misses == 1);
+    }
+#endif
+
+    // STP X0,X1,[SP,#-16]! must leave both the writable half and SP untouched.
+    auto pair = program({0xa9bf07e0});
+    pair.profile = GuestProfile::aarch64;
+    check(pair.memory.map(address, 8, r | w) && pair.memory.map(address + 8, 8, r));
+    pair.cpu.set_reg(32, address + 16);
+    pair.cpu.set_reg(1, 99);
+    pair.cpu.set_reg(2, 42);
+    const auto denied = run_selected(pair, {.instruction_limit = 1});
+    fault_is(denied, Cause::store_access, address);
+    std::array<std::uint8_t, 8> bytes{};
+    check(denied.retired == 0 && pair.cpu.pc == base && pair.cpu.reg(32) == address + 16 &&
+          pair.memory.read(address, bytes) && little_endian(bytes) == 0);
+}
+
 void shared_cache_profiles() {
     // Both fixtures begin at the same PC while using different frontend words.
     auto riscv = program({imm(0x13, 0, 7, 1, 0)});
@@ -496,6 +528,7 @@ int main(int argc, char** argv) {
     executable_validation();
     compressed_instructions();
     shared_cache_profiles();
+    aarch64_memory_boundaries();
     properties();
     constexpr std::array names{"Interpreter: ", "Blocks: ", "Native: "};
     std::cout << names[static_cast<std::size_t>(backend)] << checks << " assertions passed, including 50,000 decoder and 5,000 ELF mutation inputs\n";

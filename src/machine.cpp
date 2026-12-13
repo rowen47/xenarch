@@ -96,24 +96,6 @@ std::uint8_t flags(FlagWrite type, std::uint64_t left, std::uint64_t right,
                                      carry * 2 + overflow);
 }
 
-bool matches_flags(FlagCondition condition, std::uint8_t nzcv) {
-    const bool n = (nzcv & 8) != 0, z = (nzcv & 4) != 0;
-    const bool c = (nzcv & 2) != 0, v = (nzcv & 1) != 0;
-    const auto code = static_cast<unsigned>(condition);
-    bool matches{};
-    switch (code >> 1) {
-    case 0: matches = z; break;
-    case 1: matches = c; break;
-    case 2: matches = n; break;
-    case 3: matches = v; break;
-    case 4: matches = c && !z; break;
-    case 5: matches = n == v; break;
-    case 6: matches = !z && n == v; break;
-    default: return true;
-    }
-    return matches != ((code & 1) != 0);
-}
-
 std::uint64_t field_value(const Cpu& cpu, const BitField& op) {
     const unsigned bits = is_32_bit(op.width) ? 32U : 64U;
     const unsigned rotate = op.rotate;
@@ -226,14 +208,16 @@ std::optional<Fault> target_fault(std::uint64_t target, unsigned alignment) {
     return {};
 }
 
-struct ResolvedAddress { std::uint64_t access, updated; };
+} // namespace
 
-ResolvedAddress resolve(const Cpu& cpu, Reg base, std::uint64_t offset, const AddressForm& form) {
+ResolvedAddress resolve_address(const Cpu& cpu, Reg base, std::uint64_t offset, const AddressForm& form) {
     const auto start = form.pc_relative ? cpu.pc : cpu.reg(base.index);
     const auto index = form.index ? modify(cpu.reg(form.index->index), form.index_modifier, ResultWidth::bits64) : 0;
     const auto updated = start + offset + index;
     return {form.update == AddressUpdate::after ? start : updated, updated};
 }
+
+namespace {
 
 std::optional<Fault> data_alignment(const Cpu& cpu, Reg base, const AddressForm& form,
                                     std::uint64_t address, unsigned width, bool load) {
@@ -280,7 +264,7 @@ std::optional<Fault> apply(Machine& machine, const Instruction& instruction, uns
         } else if constexpr (std::is_same_v<T, PcRelative>) {
             cpu.set_reg(op.destination.index, (cpu.pc & op.base_mask) + op.offset);
         } else if constexpr (std::is_same_v<T, Load>) {
-            const auto [address, updated] = resolve(cpu, op.base, op.offset, op.address);
+            const auto [address, updated] = resolve_address(cpu, op.base, op.offset, op.address);
             if (auto invalid = data_alignment(cpu, op.base, op.address, address, op.bytes, true)) return invalid;
             std::array<std::uint8_t, 8> buffer{};
             const auto bytes = std::span(buffer).first(op.bytes);
@@ -289,7 +273,7 @@ std::optional<Fault> apply(Machine& machine, const Instruction& instruction, uns
             cpu.set_reg(op.destination.index, writeback(op.sign ? extend_load(value, op.bytes) : value, op.width));
             if (op.address.update != AddressUpdate::none) cpu.set_reg(op.base.index, updated);
         } else if constexpr (std::is_same_v<T, Store>) {
-            const auto [address, updated] = resolve(cpu, op.base, op.offset, op.address);
+            const auto [address, updated] = resolve_address(cpu, op.base, op.offset, op.address);
             if (auto invalid = data_alignment(cpu, op.base, op.address, address, op.bytes, false)) return invalid;
             std::array<std::uint8_t, 8> buffer{};
             const auto bytes = std::span(buffer).first(op.bytes);
@@ -297,7 +281,7 @@ std::optional<Fault> apply(Machine& machine, const Instruction& instruction, uns
             if (!machine.memory.write(address, bytes)) return Fault{Cause::store_access, address};
             if (op.address.update != AddressUpdate::none) cpu.set_reg(op.base.index, updated);
         } else if constexpr (std::is_same_v<T, Pair>) {
-            const auto [address, updated] = resolve(cpu, op.base, op.offset, op.address);
+            const auto [address, updated] = resolve_address(cpu, op.base, op.offset, op.address);
             if (auto invalid = data_alignment(cpu, op.base, op.address, address, op.bytes, op.load)) return invalid;
             std::array<std::uint8_t, 16> buffer{};
             const auto bytes = std::span(buffer).first(2U * op.bytes);

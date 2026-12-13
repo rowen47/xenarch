@@ -22,6 +22,11 @@ def mem(rt, rn, offset, *, size=3, load=True):
     return 0x39000000 | size << 30 | load << 22 | (offset >> size) << 10 | rn << 5 | rt
 
 
+def indexed(rt, rn, rm, *, option=3, scaled=False, size=3, load=True):
+    return (0x38200800 | size << 30 | load << 22 | rm << 16 | option << 13 |
+            scaled << 12 | rn << 5 | rt)
+
+
 def branch(offset, condition=None):
     if condition is None:
         return 0x14000000 | ((offset // 4) & 0x3FFFFFF)
@@ -118,6 +123,29 @@ def generated(seed):
     return Case(f"generated-{seed:x}", tuple(words), struct.pack("<64Q", *values))
 
 
+def native_cases():
+    # Exercise flag preservation, ordinary and inverted conditions, and W results.
+    condition_words = setup() + [
+        mov(4, 1), add(31, 4, 2, sub=True, flags=True),  # N, borrow, no overflow
+        select(5, 4, 31, 3), branch(8, 4), mov(5, 99),
+        add(5, 5, 1, sf=0, sub=True, flags=True),       # Z, no borrow
+        select(6, 4, 31, 1, sf=0, else_op=2),
+        select(7, 31, 4, 1, sf=0, else_op=3),
+        0xEA04009F,                                   # ANDS XZR,X4,X4 clears C and V.
+        0xB5000047, mov(7, 99),                        # CBNZ X7,+8
+    ]
+    yield Case("native-conditions", tuple(condition_words + end(0)), bytes(MEMORY_SIZE))
+
+    index_words = setup() + [mov(4, 2), 0x92800005, add(9, 28, 8), mov(7, 19), branch(4)]
+    index_words += [
+        indexed(7, 28, 4, option=2, scaled=True, load=False),  # UXTW
+        indexed(10, 9, 5, option=6, scaled=True),             # SXTW -1
+        indexed(11, 28, 4, scaled=True),                      # X index
+        indexed(12, 31, 5, option=7, scaled=True),            # SXTX and SP
+    ]
+    yield Case("native-indexed", tuple(index_words + end(0)), bytes([31]) * MEMORY_SIZE)
+
+
 def faults():
     data = bytes(MEMORY_SIZE)
     prefix = setup()
@@ -130,6 +158,9 @@ def faults():
     yield Case("guard-write-rx", tuple(prefix + [mov(1, DATA >> 16, 1), branch(4),
         mem(0, 1, 0, load=False), mov(1, 1, 1), branch(-8)]), data,
         fault="store-access-fault")
+    yield Case("guard-index-unmapped", tuple(prefix + [mov(4, 0), mov(7, 7), branch(4),
+        indexed(7, 28, 4, option=2, scaled=True, load=False), mov(4, 0x8000), branch(-8)]),
+        data, fault="store-access-fault")
 
 
 def integration(executable, directory):
@@ -147,7 +178,7 @@ def integration(executable, directory):
                 assert (result.returncode, result.stdout) == (case.status, case.output), result
             if backend == "native":
                 assert b"native-retired=0\n" not in result.stderr, result
-    print("AArch64 arithmetic vectors and five fault cases passed on all three backends")
+    print("AArch64 arithmetic vectors and six fault cases passed on all three backends")
 
 
 if __name__ == "__main__":

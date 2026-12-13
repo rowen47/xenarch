@@ -23,7 +23,7 @@ struct Exit {
     std::uint64_t retired;
 };
 
-// SysV AMD64 leaf function. RDI points to the guest register bank. Only
+// SysV AMD64 leaf function. RDI points to the register bank and RSI to NZCV. Only
 // RAX, RCX, RDX and flags are clobbered. Returns the materialized exit.
 class Emitter {
 public:
@@ -33,8 +33,8 @@ public:
         const auto& operation = instruction.operation;
         const auto next = pc + instruction.length;
         if (const auto* op = std::get_if<Integer>(&operation)) {
-            if (op->flags != FlagWrite::preserve || !op->modifier.plain()) return false;
-            if (op->destination.index != 0) integer(*op);
+            if (!op->modifier.plain() || !supports_flags(*op)) return false;
+            if (op->destination.index != 0 || op->flags != FlagWrite::preserve) integer(*op);
             return true;
         }
         if (const auto* op = std::get_if<PcRelative>(&operation)) {
@@ -47,10 +47,27 @@ public:
             operand(0, op->left);
             operand(1, op->right);
             emit({0x48, 0x39, 0xc8}); // cmp rax,rcx
-            constant(0, next);
-            constant(2, target);
-            emit({0x48, 0x0f, condition(op->condition), 0xc2}); // cmovcc rax,rdx
-            terminal_ = true;
+            branch(next, target, condition(op->condition));
+            return true;
+        }
+        if (const auto* op = std::get_if<FlagBranch>(&operation)) {
+            const auto target = pc + op->offset;
+            if (target % alignment != 0) return false;
+            condition_bit(op->condition);
+            branch(next, target, 0x42); // CMOVB uses the bit selected by BT.
+            return true;
+        }
+        if (const auto* op = std::get_if<TestBranch>(&operation)) {
+            const auto target = pc + op->offset;
+            if (target % alignment != 0) return false;
+            operand(0, op->source);
+            constant(1, op->mask);
+            emit({0x48, 0x85, 0xc8}); // test rax,rcx
+            branch(next, target, op->nonzero ? 0x45 : 0x44);
+            return true;
+        }
+        if (const auto* op = std::get_if<Select>(&operation)) {
+            if (op->destination.index != 0) select_value(*op);
             return true;
         }
         if (const auto* op = std::get_if<Jump>(&operation)) {
@@ -65,7 +82,7 @@ public:
     }
 
     void load(const Load& op, Window window, std::uint64_t pc, std::size_t index) {
-        checked_address(op.base, op.offset, op.bytes, window, pc, index);
+        checked_address(op.base, op.offset, op.bytes, op.address, window, pc, index);
         // mov/movsx/movzx from [rcx+rax] into the guest result register.
         switch (op.bytes) {
         case 1:
@@ -89,7 +106,7 @@ public:
     }
 
     void store_memory(const Store& op, Window window, std::uint64_t pc, std::size_t index) {
-        checked_address(op.base, op.offset, op.bytes, window, pc, index);
+        checked_address(op.base, op.offset, op.bytes, op.address, window, pc, index);
         operand(2, op.source);
         // mov [rcx+rax],dl/dx/edx/rdx.
         if (op.bytes == 2) emit({0x66});
@@ -127,17 +144,33 @@ private:
         little(0, 4);
     }
 
+    void alignment_guard(std::uint8_t alignment, std::uint64_t pc, std::size_t index) {
+        if (alignment > 1) {
+            emit({0xa8, static_cast<std::uint8_t>(alignment - 1)}); // test al,alignment mask
+            guard(0x85, pc, index);
+        }
+    }
+
     void checked_address(Reg base, std::uint64_t offset, std::uint8_t width,
-                         Window window, std::uint64_t pc, std::size_t index) {
+                         const AddressForm& address, Window window, std::uint64_t pc,
+                         std::size_t index) {
         operand(0, base);
+        alignment_guard(address.base_alignment, pc, index);
+        if (address.index) {
+            operand(1, *address.index);
+            const auto& modifier = address.index_modifier;
+            if (modifier.extend_bits == 32) {
+                if (modifier.sign) emit({0x48, 0x63, 0xc9}); // movsxd rcx,ecx
+                else emit({0x89, 0xc9}); // mov ecx,ecx
+            }
+            if (modifier.amount != 0) emit({0x48, 0xc1, 0xe1, modifier.amount}); // shl rcx,imm8
+            emit({0x48, 0x01, 0xc8});
+        }
         if (offset != 0) {
             constant(1, offset);
             emit({0x48, 0x01, 0xc8}); // add rax,rcx (guest wraparound)
         }
-        if (width > 1) {
-            emit({0xa8, static_cast<std::uint8_t>(width - 1)}); // test al,alignment mask
-            guard(0x85, pc, index);
-        }
+        alignment_guard(width, pc, index);
         constant(1, window.guest_base);
         emit({0x48, 0x29, 0xc8}); // sub rax,rcx
         constant(1, window.size - width);
@@ -194,6 +227,62 @@ private:
         return 0x44;
     }
 
+    void branch(std::uint64_t next, std::uint64_t target, std::uint8_t cmov) {
+        constant(0, next);
+        constant(2, target);
+        emit({0x48, 0x0f, cmov, 0xc2}); // cmovcc rax,rdx
+        terminal_ = true;
+    }
+
+    void condition_bit(FlagCondition condition) {
+        std::uint32_t mask{};
+        for (std::uint8_t value = 0; value < 16; ++value) {
+            if (matches_flags(condition, value)) mask |= std::uint32_t{1} << value;
+        }
+        emit({0x0f, 0xb6, 0x0e, 0x83, 0xe1, 0x0f}); // movzx ecx,[rsi]; and ecx,15
+        emit({0xba}); // mov edx,imm32
+        little(mask, 4);
+        emit({0x0f, 0xa3, 0xca}); // bt edx,ecx
+    }
+
+    void select_value(const Select& op) {
+        operand(0, op.no);
+        switch (op.otherwise) {
+        case SelectElse::unchanged: break;
+        case SelectElse::increment: emit({0x48, 0xff, 0xc0}); break; // inc rax
+        case SelectElse::invert: emit({0x48, 0xf7, 0xd0}); break; // not rax
+        case SelectElse::negate: emit({0x48, 0xf7, 0xd8}); break; // neg rax
+        }
+        condition_bit(op.condition);
+        operand(2, op.yes); // MOV preserves the carry flag from BT.
+        emit({0x48, 0x0f, 0x42, 0xc2}); // cmovb rax,rdx
+        if (op.width == ResultWidth::zero32) emit({0x89, 0xc0}); // mov eax,eax
+        if (op.width == ResultWidth::sign32) emit({0x48, 0x98}); // cdqe
+        store(op.destination);
+    }
+
+    static bool supports_flags(const Integer& op) {
+        if (op.flags == FlagWrite::preserve) return true;
+        if (op.flags == FlagWrite::add) return op.op == Alu::add;
+        if (op.flags == FlagWrite::subtract) return op.op == Alu::sub;
+        return op.op == Alu::bit_and || op.op == Alu::bit_or || op.op == Alu::bit_xor;
+    }
+
+    void save_flags(FlagWrite type) {
+        // SETcc preserves the guest ALU's host flags until all have been copied.
+        emit({0x0f, 0x98, 0xc2}); // sets dl
+        emit({0x0f, 0x94, 0xc6}); // setz dh
+        if (type != FlagWrite::logical) {
+            // AArch64 subtraction uses no-borrow carry, the inverse of x86 CF.
+            emit({0x0f, type == FlagWrite::subtract ? std::uint8_t{0x93} : std::uint8_t{0x92}, 0xc1});
+            emit({0x0f, 0x90, 0xc5}); // seto ch
+            emit({0xc0, 0xe1, 1, 0x08, 0xe9}); // shl cl,1; or cl,ch
+        }
+        emit({0xc0, 0xe2, 3, 0xc0, 0xe6, 2, 0x08, 0xf2}); // Pack N and Z into DL.
+        if (type != FlagWrite::logical) emit({0x08, 0xca}); // or dl,cl
+        emit({0x88, 0x16}); // mov [rsi],dl
+    }
+
     void integer(const Integer& op) {
         operand(0, op.left);
         operand(1, op.right);
@@ -214,8 +303,9 @@ private:
                   0xc0, 0x0f, 0xb6, 0xc0}); // cmp; setl/setb al; movzx eax,al
             break;
         }
+        if (op.flags != FlagWrite::preserve) save_flags(op.flags);
         if (op.width == ResultWidth::sign32) emit({0x48, 0x98}); // cdqe
-        store(op.destination);
+        if (op.destination.index != 0) store(op.destination);
     }
 };
 
@@ -226,9 +316,9 @@ void NativeCode::Release::operator()(void* mapping) const noexcept {
 }
 
 std::size_t NativeCode::execute(Cpu& cpu) const {
-    using Entry = Exit (*)(std::uint64_t*);
+    using Entry = Exit (*)(std::uint64_t*, std::uint8_t*);
     const auto entry = std::bit_cast<Entry>(mapping.get());
-    const auto exit = entry(cpu.registers_.data());
+    const auto exit = entry(cpu.registers_.data(), &cpu.nzcv);
     cpu.pc = exit.pc;
     return static_cast<std::size_t>(exit.retired);
 }
@@ -239,8 +329,14 @@ NativeCode NativeCode::compile(std::span<const FetchResult> block, Machine& mach
     // storage stay fixed throughout this run. Generated guards recheck the
     // actual effective address before entering it.
     const auto select = [&](Reg base, std::uint64_t offset, std::uint8_t width,
-                            Access access) -> std::optional<Window> {
-        const auto address = machine.cpu.reg(base.index) + offset;
+                            const AddressForm& form, Access access) -> std::optional<Window> {
+        if (form.update != AddressUpdate::none || form.pc_relative) return {};
+        if (form.index) {
+            const auto& modifier = form.index_modifier;
+            if (modifier.shift != ShiftKind::left || modifier.invert ||
+                (modifier.extend_bits != 0 && modifier.extend_bits != 32 && modifier.extend_bits != 64)) return {};
+        }
+        const auto address = resolve_address(machine.cpu, base, offset, form).access;
         auto& regions = machine.memory.regions_;
         auto region = regions.upper_bound(address);
         if (region == regions.begin()) return {};
@@ -259,14 +355,12 @@ NativeCode NativeCode::compile(std::span<const FetchResult> block, Machine& mach
         const auto* instruction = std::get_if<Instruction>(&entry);
         if (!instruction) break;
         if (const auto* load = std::get_if<Load>(&instruction->operation)) {
-            if (!load->address.plain()) break;
-            const auto window = select(load->base, load->offset, load->bytes, Access::read);
+            const auto window = select(load->base, load->offset, load->bytes, load->address, Access::read);
             if (!window) break;
             emitter.load(*load, *window, pc, count);
             memory_mask |= std::uint32_t{1} << count;
         } else if (const auto* store = std::get_if<Store>(&instruction->operation)) {
-            if (!store->address.plain()) break;
-            const auto window = select(store->base, store->offset, store->bytes, Access::write);
+            const auto window = select(store->base, store->offset, store->bytes, store->address, Access::write);
             if (!window) break;
             emitter.store_memory(*store, *window, pc, count);
             memory_mask |= std::uint32_t{1} << count;

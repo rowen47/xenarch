@@ -100,3 +100,19 @@
 - The compacted build passed the optimized and ASan/UBSan suites and produced
   byte-identical host binaries in two build directories. Final differential
   runs passed 24 A64 cases, 76 native RV64 fixtures and 41 RV64 block-exit cases.
+
+## v0.2 native AArch64 conditions and indexed memory
+
+- Recovered and pushed the initial dual-architecture checkpoint as
+  `747d4d5`. Its hosted regression, sanitizer and pinned-QEMU workflow passed.
+- Lowered flag-producing ALU operations, NZCV branches and selects, register
+  bit tests, and guarded indexed single-register loads/stores. Shared IR
+  defines NZCV condition evaluation and effective address sampling; generated
+  code preserves the per-instruction alignment, bounds and retirement rules.
+- Pinned A64 lockstep passed 31 cases and 131 multi-instruction native exits.
+  RV64 maintained 95 architectural signatures, 76 native instruction cases,
+  and 41 block-exit cases. Both compiled workloads retained their RV64 and
+  A64 oracle results.
+- Compared with `747d4d5`, A64 native coverage reached 97.2% for the graph and
+  81.4% for the kernel workload, yielding 3.60× and 1.68× median speedups,
+  respectively. Writeback and paired memory remain portable fallback.

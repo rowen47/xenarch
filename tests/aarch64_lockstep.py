@@ -7,7 +7,7 @@ import resource
 import subprocess
 import sys
 
-from aarch64_fixtures import MEMORY_SIZE, SVC, Case, add, branch, end, faults, generated, mem, mov, setup, vector_case
+from aarch64_fixtures import MEMORY_SIZE, SVC, Case, add, branch, end, faults, generated, mem, mov, native_cases, setup, vector_case
 from fixtures import DATA, TEXT
 from qemu_gdb import AARCH64_CPU, AARCH64_SHA256, reference, verify_reference
 
@@ -64,9 +64,13 @@ def compare(case, budget, probe, qemu, directory):
         checkpoints[event["retired"]].append(event)
         previous, previous_native = event["retired"], event["native_retired"]
         num_multi += native_delta > 1
-    if case.name == "guard-write-rx":
+    if case.name.startswith("guard-"):
         require(guards, 1, "native memory guard")
     require(final["native_retired"], previous_native, "native-retirements")
+    if case.name == "native-conditions" and budget in (4, 1024):
+        require(previous_native, final["retired"] - int(final["exit"] is not None), "fully native condition path")
+    if case.name == "native-indexed" and budget == 1024:
+        require(final["native_memory_retired"], 4, "indexed native transfers")
     require(final["retired"], sum(step["retired"] for step in steps), "retirement")
     with reference(qemu, fixture, directory, AARCH64_CPU) as (rsp, process):
         def state():
@@ -89,6 +93,8 @@ def compare(case, budget, probe, qemu, directory):
                 require(stop["kind"] in "ST" and stop["code"] == cause, True, "fault-stop")
                 require(final["fault"], expected["fault"], "native-fault")
                 require(expected["fault"]["cause"], case.fault, "cause")
+                if case.name == "guard-index-unmapped":
+                    require(expected["fault"]["value"], DATA + (0x8000 << 3), "indexed fault address")
                 fault_state = state()
                 compare_state(expected, fault_state)
                 compare_state(final, fault_state)
@@ -126,6 +132,7 @@ def main(probe, qemu, directory):
         mem(7, 28, 0), add(7, 7, 1), mem(7, 28, 0, load=False),
         add(6, 6, 1, sub=True, flags=True), branch(-16, 1), *end(0)]), bytes(MEMORY_SIZE))
     cases = [(case, 1024) for case in [vector_case(), *faults(), *(generated(0x4100 + i) for i in range(12))]]
+    cases.extend((case, budget) for case in native_cases() for budget in (4, 10, 1024))
     cases.extend((loop, budget) for budget in (0, 1, 4, 9, 27, 1024))
     results = {}
     totals = collections.Counter()
@@ -138,7 +145,7 @@ def main(probe, qemu, directory):
                 {"case": name, "error": str(error)}, indent=2) + "\n")
             raise
         totals.update(results[name])
-    assert totals["multi_exits"] and totals["native_memory"] and totals["fault"] == 5 and totals["guards"]
+    assert totals["multi_exits"] and totals["native_memory"] and totals["fault"] == 6 and totals["guards"]
     (directory / "verified.json").write_text(json.dumps(
         {"qemu_sha256": AARCH64_SHA256, "totals": totals, "cases": results}, indent=2) + "\n")
     print(f"AArch64 {len(cases)} cases: {dict(totals)}")

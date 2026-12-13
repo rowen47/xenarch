@@ -6,10 +6,14 @@ are preserved. The emitter can decline any operation and let the dispatcher
 resume through the checked interpreter. Native trace requests use the shared
 per-instruction path.
 
-A leaf receives the integer bank pointer and returns the guest PC and number
-of completed instructions in the System V ABI. Guarded memory uses only a
+A leaf receives pointers to the integer bank and NZCV, and returns the guest
+PC and completed instruction count in the System V ABI. Native flag producers
+materialize NZCV before any exit. Native condition consumers consult that
+guest value rather than carrying host flags across instructions. Guarded memory uses only a
 sampled permitted contiguous backing region after an alignment and range
-check. A guard failure must precede all effects of the attempted instruction.
+check. Supported index operands use the same scaling and sign/zero-extension
+as the interpreter. SP-based access also checks the original SP alignment.
+A guard failure must precede all effects of the attempted instruction.
 
 Each cache belongs to one execution and profile. Mappings are immutable
 during a run. Code pages transition from writable to executable before being

@@ -65,9 +65,6 @@ struct AddressForm {
     Modifier index_modifier{};
     bool pc_relative{};
     std::uint8_t base_alignment{1};
-    constexpr bool plain() const {
-        return update == AddressUpdate::none && !index && !pc_relative && base_alignment == 1;
-    }
 };
 struct Load {
     Reg destination, base;
@@ -90,6 +87,24 @@ enum class FlagCondition : std::uint8_t {
     equal, unequal, carry, no_carry, negative, nonnegative, overflow, no_overflow,
     unsigned_higher, unsigned_lower_equal, signed_ge, signed_lt, signed_gt, signed_le, always, also_always
 };
+constexpr bool matches_flags(FlagCondition condition, std::uint8_t nzcv) {
+    const bool n = (nzcv & 8) != 0, z = (nzcv & 4) != 0;
+    const bool c = (nzcv & 2) != 0, v = (nzcv & 1) != 0;
+    const auto code = static_cast<unsigned>(condition);
+    bool matches{};
+    switch (code >> 1) {
+    case 0: matches = z; break;
+    case 1: matches = c; break;
+    case 2: matches = n; break;
+    case 3: matches = v; break;
+    case 4: matches = c && !z; break;
+    case 5: matches = n == v; break;
+    case 6: matches = !z && n == v; break;
+    default: return true;
+    }
+    return matches != ((code & 1) != 0);
+}
+
 struct FlagBranch { FlagCondition condition; std::uint64_t offset; };
 struct TestBranch { Reg source; std::uint64_t mask, offset; bool nonzero; };
 enum class SelectElse { unchanged, increment, invert, negate };

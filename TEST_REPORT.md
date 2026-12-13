@@ -103,3 +103,19 @@ for the RV64IMC guest.
   AArch64 vector fixture showed an emitted x86-64 leaf with register-slot
   loads and stores, integer additions, and a materialized guest PC and
   retirement count. This was in-memory code observed at execution.
+
+## Native AArch64 NZCV and indexed accesses
+
+- The 31-case pinned AArch64 comparison verified 1,504 retirements, 556
+  generated instructions, 183 generated memory accesses, 131
+  multi-instruction exits, two guard exits and six faults. Directed cases
+  cover fully native flag production and consumption, signed and unsigned
+  indices, SP-based indexed loads, and a changed index that faults on store.
+- The core tests verify that a naturally aligned SP-based access fails if SP
+  violates its 16-byte alignment requirement and that a faulting pair store
+  preserves both its writable half and the base register.
+- RV64 continued to pass 95 adapted architectural signatures, 76 native
+  instruction-lockstep cases, and 41 native block-exit comparisons. The 72
+  CLI cases and both dual-architecture compiled workloads passed.
+- The regression and dual-architecture workload suites also passed under
+  ASan/UBSan with local leak detection disabled due to the sandbox.

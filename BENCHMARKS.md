@@ -105,3 +105,24 @@ memory and materialized CPU state.
 After building the tagged baseline and running `make multiarch-workloads`,
 reproduce with `PYTHONPATH=tests python3 tools/benchmark_multiarch.py build/xenarch PATH_TO_V01_XENARCH build-tools/qemu/usr/bin/qemu-riscv64 build-tools/qemu-arm/usr/bin/qemu-aarch64 build/multiarch-workloads`.
 Raw samples go to `build/multiarch-workloads/performance.json`.
+
+## Native AArch64 conditions and indexed memory
+
+A follow-up comparison interleaved five timed samples after one warm-up for
+the same AArch64 ELFs. Both builds used GCC 13.3 on the same machine.
+The baseline was the first AArch64 checkpoint, `747d4d5`. Results are median
+end-to-end wall times. Every sample was checked against the Python workload
+oracle.
+
+| AArch64 workload | Baseline native | Expanded native | Native retirements before → after |
+| --- | ---: | ---: | ---: |
+| Shortest paths | 170.34 ms | 47.30 ms | 1,536,096 → 17,435,630 of 17,930,701 |
+| Sort/matrix/recursive checksum | 20.13 ms | 11.95 ms | 429,632 → 1,114,648 of 1,369,214 |
+
+Coverage rose from 8.6% to 97.2% and from 31.4% to 81.4%, respectively. The
+new native memory retirement counts were 3,782,092 for paths and 274,322 for
+kernels. In the same interleaved comparison, the RV64IMC native graph median
+was 51.77 ms before and 51.33 ms after. That does not resolve the timing gap
+against the v0.1 tagged build reported above. Raw sample times for the
+follow-up comparison are in `build/multiarch-workloads/native-expanded.json`
+for this checkout.

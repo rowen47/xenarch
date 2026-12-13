@@ -16,6 +16,9 @@ using FetchResult = std::variant<Instruction, Fault>;
 
 inline constexpr unsigned word_bytes = 4;
 
+struct ResolvedAddress { std::uint64_t access, updated; };
+ResolvedAddress resolve_address(const Cpu& cpu, ir::Reg base, std::uint64_t offset, const ir::AddressForm& form);
+
 FetchResult fetch_instruction(const Machine& machine, const GuestFrontend& guest, std::uint64_t pc);
 bool execute(Machine& machine, const FetchResult& instruction, unsigned alignment,
              const RunOptions& options, std::size_t& output_used, RunResult& result);
