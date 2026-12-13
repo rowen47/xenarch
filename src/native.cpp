@@ -33,11 +33,12 @@ public:
         const auto& operation = instruction.operation;
         const auto next = pc + instruction.length;
         if (const auto* op = std::get_if<Integer>(&operation)) {
+            if (op->flags != FlagWrite::preserve || !op->modifier.plain()) return false;
             if (op->destination.index != 0) integer(*op);
             return true;
         }
         if (const auto* op = std::get_if<PcRelative>(&operation)) {
-            put_reg(op->destination, pc + op->offset);
+            put_reg(op->destination, (pc & op->base_mask) + op->offset);
             return true;
         }
         if (const auto* op = std::get_if<Branch>(&operation)) {
@@ -83,6 +84,7 @@ public:
             emit({0x48, 0x8b, 0x04, 0x01});
             break;
         }
+        if (op.width == ResultWidth::zero32 && op.sign) emit({0x89, 0xc0});
         if (op.destination.index != 0) store(op.destination);
     }
 
@@ -161,7 +163,7 @@ private:
 
     void operand(unsigned host, const Operand& value) {
         if (const auto* reg = std::get_if<Reg>(&value)) {
-            // mov host,[rdi+disp32]; the decoder bounds the register index to 0..31.
+            // mov host,[rdi+disp32]; the frontend validates the register slot.
             emit({0x48, 0x8b, static_cast<std::uint8_t>(0x87 | (host << 3))});
             little(reg->index * sizeof(std::uint64_t), 4);
         } else {
@@ -205,6 +207,7 @@ private:
         case Alu::shl: emit({0xd3, 0xe0}); break;
         case Alu::shr: emit({0xd3, 0xe8}); break;
         case Alu::sar: emit({0xd3, 0xf8}); break;
+        case Alu::rotate_right: emit({0xd3, 0xc8}); break;
         case Alu::less:
         case Alu::less_unsigned:
             emit({0x39, 0xc8, 0x0f, op.op == Alu::less ? std::uint8_t{0x9c} : std::uint8_t{0x92},
@@ -256,11 +259,13 @@ NativeCode NativeCode::compile(std::span<const FetchResult> block, Machine& mach
         const auto* instruction = std::get_if<Instruction>(&entry);
         if (!instruction) break;
         if (const auto* load = std::get_if<Load>(&instruction->operation)) {
+            if (!load->address.plain()) break;
             const auto window = select(load->base, load->offset, load->bytes, Access::read);
             if (!window) break;
             emitter.load(*load, *window, pc, count);
             memory_mask |= std::uint32_t{1} << count;
         } else if (const auto* store = std::get_if<Store>(&instruction->operation)) {
+            if (!store->address.plain()) break;
             const auto window = select(store->base, store->offset, store->bytes, Access::write);
             if (!window) break;
             emitter.store_memory(*store, *window, pc, count);

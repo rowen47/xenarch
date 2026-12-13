@@ -69,3 +69,39 @@ own measurements. QEMU was faster on all five measured workloads.
 
 To reproduce the baseline comparison, build `629ab68` in a separate directory
 inside this checkout and run `make benchmark-release 'BENCHMARK_ARGS=--baseline path/to/old/xenarch'`.
+
+## v0.2 dual-architecture checkpoint
+
+Median end-to-end wall time in milliseconds from five interleaved samples,
+with one warm-up per engine. Each row uses the same ELF and checks output
+against the Python oracle. The comparison rebuilt the experimental tag and
+this branch with the same GCC on the same host. QEMU numbers use the pinned
+8.2.2 Linux-user binaries. Small workload timings are sensitive to process
+startup and scheduling.
+
+| Workload | Guest | Interpreter | Portable blocks | Native | QEMU |
+| --- | --- | ---: | ---: | ---: | ---: |
+| Paths | RV64IMC v0.1 | 781.50 | 186.34 | 44.03 | 10.48 |
+| Paths | RV64IMC v0.2 | 771.69 | 174.10 | 49.79 | 10.48 |
+| Paths | AArch64 v0.2 | 733.19 | 178.93 | 170.52 | 12.72 |
+| Sort, matrix, recursive checksum | RV64IMC v0.1 | 76.51 | 18.09 | 8.06 | 4.27 |
+| Sort, matrix, recursive checksum | RV64IMC v0.2 | 70.38 | 16.84 | 7.03 | 4.27 |
+| Sort, matrix, recursive checksum | AArch64 v0.2 | 64.72 | 18.34 | 16.92 | 5.29 |
+
+Before packing the width, flag and address mode metadata, the RV64 fetch
+record grew from 80 to 88 bytes and the graph interpreter measured 877.50 ms.
+The final record is 80 bytes again. The final graph run still shows a 13%
+RV64 native median regression (49.14–52.88 ms versus 43.52–49.64 ms).
+Retirement and native memory coverage were unchanged for RV64. The remaining
+native timing difference has not been isolated.
+
+On AArch64, generated code accounted for 1,536,096 of 17,930,701 graph
+instructions (8.6%) and 429,632 of 1,369,214 kernel instructions (31.4%).
+Native memory handled 147,456 and 138,148 instructions respectively.
+These workloads frequently reach unsupported native flag or addressing
+operations. The shared interpreter handles those regions with checked
+memory and materialized CPU state.
+
+After building the tagged baseline and running `make multiarch-workloads`,
+reproduce with `PYTHONPATH=tests python3 tools/benchmark_multiarch.py build/xenarch PATH_TO_V01_XENARCH build-tools/qemu/usr/bin/qemu-riscv64 build-tools/qemu-arm/usr/bin/qemu-aarch64 build/multiarch-workloads`.
+Raw samples go to `build/multiarch-workloads/performance.json`.

@@ -17,6 +17,7 @@ class Cpu {
 public:
     static constexpr std::uint8_t register_count = 32;
     std::uint64_t pc{};
+    std::uint8_t nzcv{}; // N, Z, C, V in the low four bits.
 
     /// Out-of-range indices throw as host API errors. Writes to x0 are ignored.
     std::uint64_t reg(std::uint8_t index) const { return registers_.at(index); }
@@ -27,7 +28,7 @@ public:
 
 private:
     friend struct detail::NativeCode;
-    std::array<std::uint64_t, register_count> registers_{};
+    std::array<std::uint64_t, register_count + 1> registers_{};
 };
 
 struct Machine {

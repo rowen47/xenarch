@@ -4,8 +4,8 @@
 
 namespace xenarch {
 
-enum class GuestArchitecture { riscv64 };
-enum class GuestProfile { rv64im, rv64imc };
+enum class GuestArchitecture { riscv64, aarch64 };
+enum class GuestProfile { rv64im, rv64imc, aarch64 };
 
 struct LinuxRegisters {
     std::uint8_t stack_pointer, syscall_number, result, arg1, arg2;

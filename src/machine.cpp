@@ -50,6 +50,88 @@ std::uint64_t writeback(std::uint64_t value, ResultWidth width) {
     return value;
 }
 
+constexpr std::uint64_t low_mask(unsigned bits) {
+    return bits == 64 ? ~std::uint64_t{0} : (std::uint64_t{1} << bits) - 1;
+}
+
+std::uint64_t modify(std::uint64_t value, const Modifier& modifier, ResultWidth width) {
+    const unsigned bits = is_32_bit(width) ? 32U : 64U;
+    if (modifier.extend_bits != 0) {
+        const auto mask = low_mask(modifier.extend_bits);
+        value &= mask;
+        if (modifier.sign) {
+            const auto sign = std::uint64_t{1} << (modifier.extend_bits - 1);
+            value = (value ^ sign) - sign;
+        }
+    }
+    switch (modifier.shift) {
+    case ShiftKind::left: value <<= modifier.amount; break;
+    case ShiftKind::right: value = (value & low_mask(bits)) >> modifier.amount; break;
+    case ShiftKind::arithmetic:
+        if (bits == 32) value = sign_extend<32>(value);
+        value = static_cast<std::uint64_t>(signed_bits(value) >> modifier.amount);
+        break;
+    case ShiftKind::rotate:
+        value = bits == 32 ? std::rotr(static_cast<std::uint32_t>(value), modifier.amount)
+                           : std::rotr(value, modifier.amount);
+        break;
+    }
+    return modifier.invert ? ~value : value;
+}
+
+std::uint8_t flags(FlagWrite type, std::uint64_t left, std::uint64_t right,
+                   std::uint64_t value, ResultWidth width) {
+    const unsigned bits = is_32_bit(width) ? 32U : 64U;
+    const auto mask = low_mask(bits);
+    const auto sign = std::uint64_t{1} << (bits - 1);
+    left &= mask;
+    right &= mask;
+    value &= mask;
+    const bool carry = type == FlagWrite::add ? value < left :
+                       type == FlagWrite::subtract && left >= right;
+    const bool overflow = type == FlagWrite::add
+        ? ((~(left ^ right) & (left ^ value)) & sign) != 0
+        : type == FlagWrite::subtract && (((left ^ right) & (left ^ value)) & sign) != 0;
+    return static_cast<std::uint8_t>(((value & sign) != 0) * 8 + (value == 0) * 4 +
+                                     carry * 2 + overflow);
+}
+
+bool matches_flags(FlagCondition condition, std::uint8_t nzcv) {
+    const bool n = (nzcv & 8) != 0, z = (nzcv & 4) != 0;
+    const bool c = (nzcv & 2) != 0, v = (nzcv & 1) != 0;
+    const auto code = static_cast<unsigned>(condition);
+    bool matches{};
+    switch (code >> 1) {
+    case 0: matches = z; break;
+    case 1: matches = c; break;
+    case 2: matches = n; break;
+    case 3: matches = v; break;
+    case 4: matches = c && !z; break;
+    case 5: matches = n == v; break;
+    case 6: matches = !z && n == v; break;
+    default: return true;
+    }
+    return matches != ((code & 1) != 0);
+}
+
+std::uint64_t field_value(const Cpu& cpu, const BitField& op) {
+    const unsigned bits = is_32_bit(op.width) ? 32U : 64U;
+    const unsigned rotate = op.rotate;
+    const unsigned last = op.last_bit;
+    const unsigned start = last >= rotate ? 0U : bits - rotate;
+    const unsigned length = last >= rotate ? last - rotate + 1 : last + 1;
+    const auto source = cpu.reg(op.source.index);
+    const auto selected = last >= rotate ? source >> rotate : source;
+    const auto field_mask = low_mask(length) << start;
+    auto value = (selected << start) & field_mask;
+    if (op.write == FieldWrite::merge) value |= cpu.reg(op.destination.index) & ~field_mask;
+    if (op.write == FieldWrite::sign) {
+        const auto sign = std::uint64_t{1} << (start + length - 1);
+        if ((value & sign) != 0) value |= ~(sign - 1);
+    }
+    return writeback(value, op.width);
+}
+
 std::uint64_t integer(Alu op, std::uint64_t lhs, std::uint64_t rhs, bool word) {
     if (word) lhs = sign_extend<32>(lhs);
     const auto shift = rhs & (word ? 31U : 63U);
@@ -62,8 +144,11 @@ std::uint64_t integer(Alu op, std::uint64_t lhs, std::uint64_t rhs, bool word) {
     case Alu::shl: return lhs << shift;
     case Alu::shr: return (word ? lhs & 0xffffffffU : lhs) >> shift;
     case Alu::sar: return static_cast<std::uint64_t>(signed_bits(lhs) >> shift);
-    case Alu::less: return signed_bits(lhs) < signed_bits(rhs);
-    case Alu::less_unsigned: return lhs < rhs;
+    case Alu::rotate_right:
+        return word ? std::rotr(static_cast<std::uint32_t>(lhs), static_cast<int>(shift))
+                    : std::rotr(lhs, static_cast<int>(shift));
+    case Alu::less: return signed_bits(lhs) < signed_bits(word ? sign_extend<32>(rhs) : rhs);
+    case Alu::less_unsigned: return word ? (lhs & 0xffffffffU) < (rhs & 0xffffffffU) : lhs < rhs;
     }
     return 0;
 }
@@ -141,6 +226,29 @@ std::optional<Fault> target_fault(std::uint64_t target, unsigned alignment) {
     return {};
 }
 
+struct ResolvedAddress { std::uint64_t access, updated; };
+
+ResolvedAddress resolve(const Cpu& cpu, Reg base, std::uint64_t offset, const AddressForm& form) {
+    const auto start = form.pc_relative ? cpu.pc : cpu.reg(base.index);
+    const auto index = form.index ? modify(cpu.reg(form.index->index), form.index_modifier, ResultWidth::bits64) : 0;
+    const auto updated = start + offset + index;
+    return {form.update == AddressUpdate::after ? start : updated, updated};
+}
+
+std::optional<Fault> data_alignment(const Cpu& cpu, Reg base, const AddressForm& form,
+                                    std::uint64_t address, unsigned width, bool load) {
+    const auto cause = load ? Cause::load_misaligned : Cause::store_misaligned;
+    if (form.base_alignment != 1 && cpu.reg(base.index) % form.base_alignment != 0) {
+        return Fault{cause, cpu.reg(base.index)};
+    }
+    if (address % width != 0) return Fault{cause, address};
+    return {};
+}
+
+void put_bytes(std::span<std::uint8_t> bytes, std::uint64_t value) {
+    for (std::size_t i = 0; i < bytes.size(); ++i) bytes[i] = static_cast<std::uint8_t>(value >> (8 * i));
+}
+
 std::optional<Fault> apply(Machine& machine, const Instruction& instruction, unsigned alignment,
                            const RunOptions& options, std::size_t& output_used, RunResult& result) {
     auto& cpu = machine.cpu;
@@ -148,42 +256,89 @@ std::optional<Fault> apply(Machine& machine, const Instruction& instruction, uns
     const auto fault = std::visit([&](const auto& op) -> std::optional<Fault> {
         using T = std::decay_t<decltype(op)>;
         if constexpr (std::is_same_v<T, Integer>) {
-            const auto value = integer(op.op, operand(cpu, op.left), operand(cpu, op.right), is_32_bit(op.width));
+            const auto left = operand(cpu, op.left);
+            auto right = operand(cpu, op.right);
+            if (!op.modifier.plain()) right = modify(right, op.modifier, op.width);
+            const auto value = integer(op.op, left, right, is_32_bit(op.width));
+            if (op.flags != FlagWrite::preserve) cpu.nzcv = flags(op.flags, left, right, value, op.width);
             cpu.set_reg(op.destination.index, writeback(value, op.width));
         } else if constexpr (std::is_same_v<T, ProductQuotient>) {
-            const auto value = multiply_divide(op.op, cpu.reg(op.left.index),
-                                               cpu.reg(op.right.index), is_32_bit(op.width));
+            const auto right = cpu.reg(op.right.index);
+            const auto divisor = is_32_bit(op.width) ? right & 0xffffffffU : right;
+            const auto value = op.zero_divisor_returns_zero && divisor == 0 ? 0 :
+                multiply_divide(op.op, cpu.reg(op.left.index), right, is_32_bit(op.width));
             cpu.set_reg(op.destination.index, writeback(value, op.width));
+        } else if constexpr (std::is_same_v<T, MultiplyAdd>) {
+            const auto product = writeback(cpu.reg(op.left.index), op.inputs) *
+                                 writeback(cpu.reg(op.right.index), op.inputs);
+            const auto acc = cpu.reg(op.accumulator.index);
+            cpu.set_reg(op.destination.index, writeback(op.subtract ? acc - product : acc + product, op.width));
+        } else if constexpr (std::is_same_v<T, Insert>) {
+            cpu.set_reg(op.destination.index, writeback((cpu.reg(op.destination.index) & ~op.mask) | op.value, op.width));
+        } else if constexpr (std::is_same_v<T, BitField>) {
+            cpu.set_reg(op.destination.index, field_value(cpu, op));
         } else if constexpr (std::is_same_v<T, PcRelative>) {
-            cpu.set_reg(op.destination.index, cpu.pc + op.offset);
+            cpu.set_reg(op.destination.index, (cpu.pc & op.base_mask) + op.offset);
         } else if constexpr (std::is_same_v<T, Load>) {
-            const auto address = cpu.reg(op.base.index) + op.offset;
-            if (address % op.bytes != 0) return Fault{Cause::load_misaligned, address};
+            const auto [address, updated] = resolve(cpu, op.base, op.offset, op.address);
+            if (auto invalid = data_alignment(cpu, op.base, op.address, address, op.bytes, true)) return invalid;
             std::array<std::uint8_t, 8> buffer{};
             const auto bytes = std::span(buffer).first(op.bytes);
             if (!machine.memory.read(address, bytes)) return Fault{Cause::load_access, address};
             const auto value = little_endian(bytes);
-            cpu.set_reg(op.destination.index, op.sign ? extend_load(value, op.bytes) : value);
+            cpu.set_reg(op.destination.index, writeback(op.sign ? extend_load(value, op.bytes) : value, op.width));
+            if (op.address.update != AddressUpdate::none) cpu.set_reg(op.base.index, updated);
         } else if constexpr (std::is_same_v<T, Store>) {
-            const auto address = cpu.reg(op.base.index) + op.offset;
-            if (address % op.bytes != 0) return Fault{Cause::store_misaligned, address};
+            const auto [address, updated] = resolve(cpu, op.base, op.offset, op.address);
+            if (auto invalid = data_alignment(cpu, op.base, op.address, address, op.bytes, false)) return invalid;
             std::array<std::uint8_t, 8> buffer{};
-            const auto value = cpu.reg(op.source.index);
-            for (unsigned i = 0; i < op.bytes; ++i) {
-                buffer[i] = static_cast<std::uint8_t>(value >> (8 * i));
+            const auto bytes = std::span(buffer).first(op.bytes);
+            put_bytes(bytes, cpu.reg(op.source.index));
+            if (!machine.memory.write(address, bytes)) return Fault{Cause::store_access, address};
+            if (op.address.update != AddressUpdate::none) cpu.set_reg(op.base.index, updated);
+        } else if constexpr (std::is_same_v<T, Pair>) {
+            const auto [address, updated] = resolve(cpu, op.base, op.offset, op.address);
+            if (auto invalid = data_alignment(cpu, op.base, op.address, address, op.bytes, op.load)) return invalid;
+            std::array<std::uint8_t, 16> buffer{};
+            const auto bytes = std::span(buffer).first(2U * op.bytes);
+            const auto first = bytes.first(op.bytes), second = bytes.last(op.bytes);
+            if (op.load) {
+                if (!machine.memory.read(address, bytes)) return Fault{Cause::load_access, address};
+                cpu.set_reg(op.first.index, little_endian(first));
+                cpu.set_reg(op.second.index, little_endian(second));
+            } else {
+                put_bytes(first, cpu.reg(op.first.index));
+                put_bytes(second, cpu.reg(op.second.index));
+                if (!machine.memory.write(address, bytes)) return Fault{Cause::store_access, address};
             }
-            if (!machine.memory.write(address, std::span(buffer).first(op.bytes))) {
-                return Fault{Cause::store_access, address};
-            }
+            if (op.address.update != AddressUpdate::none) cpu.set_reg(op.base.index, updated);
         } else if constexpr (std::is_same_v<T, Branch>) {
             if (taken(op.condition, cpu.reg(op.left.index), cpu.reg(op.right.index))) {
                 next = cpu.pc + op.offset;
                 return target_fault(next, alignment);
             }
+        } else if constexpr (std::is_same_v<T, FlagBranch>) {
+            if (matches_flags(op.condition, cpu.nzcv)) next = cpu.pc + op.offset;
+        } else if constexpr (std::is_same_v<T, TestBranch>) {
+            if (((cpu.reg(op.source.index) & op.mask) != 0) == op.nonzero) next = cpu.pc + op.offset;
+        } else if constexpr (std::is_same_v<T, Select>) {
+            const bool yes = matches_flags(op.condition, cpu.nzcv);
+            auto value = cpu.reg(yes ? op.yes.index : op.no.index);
+            if (!yes) {
+                switch (op.otherwise) {
+                case SelectElse::unchanged: break;
+                case SelectElse::increment: ++value; break;
+                case SelectElse::invert: value = ~value; break;
+                case SelectElse::negate: value = 0 - value; break;
+                }
+            }
+            cpu.set_reg(op.destination.index, writeback(value, op.width));
         } else if constexpr (std::is_same_v<T, Jump>) {
             const auto base = op.base ? cpu.reg(op.base->index) : cpu.pc;
             const auto target = (base + op.offset) & op.target_mask;
-            if (const auto invalid = target_fault(target, alignment)) return invalid;
+            if (op.fault_on_target) {
+                if (const auto invalid = target_fault(target, alignment)) return invalid;
+            }
             cpu.set_reg(op.link.index, next);
             next = target;
         } else if constexpr (std::is_same_v<T, Effect>) {

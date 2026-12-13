@@ -1,6 +1,6 @@
 # Xenarch
 
-Xenarch runs controlled, freestanding RV64IM and RV64IMC Linux-style ELF executables on an x86-64 Linux host. It includes a step interpreter and a portable translator that caches blocks of decoded operations. On Linux x86-64, an opt-in native backend emits host machine code for
+Xenarch runs controlled, freestanding RV64IM, RV64IMC, and a defined AArch64 integer subset of Linux-style ELF executables on an x86-64 Linux host. It includes a step interpreter and a portable translator that caches blocks of decoded operations. On Linux x86-64, an opt-in native backend emits host machine code for
 register operations, direct control flow and guarded loads and stores. All three
 share the same guest fault and syscall paths.
 
@@ -31,7 +31,8 @@ See the [test report](TEST_REPORT.md) for coverage and exclusions.
 ## Project references
 
 - [Architecture and contracts](ARCHITECTURE.md)
-- [ISA and syscall support](ISA_SUPPORT.md)
+- [ISA support](ISA_SUPPORT.md) and [ABI support](ABI_SUPPORT.md)
+- [Shared IR](docs/IR.md), [frontend guide](docs/FRONTEND.md), and [host backend guide](docs/HOST_BACKEND.md)
 - [Threat model](SECURITY.md) and [known limitations](KNOWN_LIMITATIONS.md)
 - [Continuous integration](docs/CI.md)
 - [Requirements](REQUIREMENTS.md), [test report](TEST_REPORT.md), and [benchmarks](BENCHMARKS.md)

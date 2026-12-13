@@ -23,6 +23,8 @@ bool ends_block(const FetchResult& entry) {
     if (!instruction) return true;
     const auto& operation = instruction->operation;
     return std::holds_alternative<ir::Branch>(operation) ||
+           std::holds_alternative<ir::FlagBranch>(operation) ||
+           std::holds_alternative<ir::TestBranch>(operation) ||
            std::holds_alternative<ir::Jump>(operation) ||
            std::holds_alternative<ir::Effect>(operation);
 }

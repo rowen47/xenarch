@@ -84,3 +84,22 @@ byte-identical for the host CLI and both guest ELFs. The SHA-256 digests were
 `311de29dd96797d50b5130e4aebfd2da90bf232f1ecdcbc274f3ab9b3a4d22f4` for the
 RV64IM guest and `60500c4e8ef6086a6b6b649b71410d0c94a6d3ab6d0efc546e9da68f3eee9a9c`
 for the RV64IMC guest.
+
+## v0.2 dual-architecture experimental checkpoint
+
+- RV64 retained the 72 CLI fixture runs, 95 upstream signatures, both
+  76-fixture pinned-QEMU step suites and 41 native block-exit comparisons.
+- A64 passed the independent Python arithmetic vectors and five fault cases
+  across all backends. Pinned QEMU passed 24 cases, 1,437 retirements,
+  80 multi-instruction native exits, five faults and one dynamic write guard
+  exit. Reference comparisons sampled PC, all 32 integer registers including
+  SP, NZCV and a 512-byte guest data region.
+- The graph and the sort/matrix/recursive checksum programs cross-compiled
+  for RV64IMC and AArch64. Both QEMU references and all Xenarch backends
+  agreed with the Python oracles. The results were `fa6c1b1522572930` and
+  `f1ed313522d13c25`, respectively.
+- ASan/UBSan covered the regression and compiled workload runs. Local leak
+  detection was disabled due to the sandbox. Debugger inspection of the
+  AArch64 vector fixture showed an emitted x86-64 leaf with register-slot
+  loads and stores, integer additions, and a materialized guest PC and
+  retirement count. This was in-memory code observed at execution.

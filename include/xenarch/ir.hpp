@@ -8,15 +8,26 @@ namespace xenarch::ir {
 
 /// Semantics for a 64-bit register machine with little-endian memory. Frontends
 /// supply validated register indices, access widths, and instruction lengths.
-enum class Alu { add, sub, bit_and, bit_or, bit_xor, shl, shr, sar, less, less_unsigned };
+enum class Alu { add, sub, bit_and, bit_or, bit_xor, shl, shr, sar, rotate_right, less, less_unsigned };
 enum class Condition { equal, unequal, less, greater_equal, less_unsigned, greater_equal_unsigned };
 struct Reg { std::uint8_t index; };
 using Operand = std::variant<Reg, std::uint64_t>;
 
 /// Width of evaluation and writeback policy are explicit, including A64 W
 /// register writes and RV64 W instruction sign extension.
-enum class ResultWidth { bits64, sign32, zero32 };
+enum class ResultWidth : std::uint8_t { bits64, sign32, zero32 };
 constexpr bool is_32_bit(ResultWidth width) { return width != ResultWidth::bits64; }
+
+enum class FlagWrite : std::uint8_t { preserve, add, subtract, logical };
+enum class ShiftKind : std::uint8_t { left, right, arithmetic, rotate };
+struct Modifier {
+    ShiftKind shift{ShiftKind::left};
+    std::uint8_t amount{};
+    std::uint8_t extend_bits{}; // Zero uses the operation width.
+    bool sign{};
+    bool invert{};
+    constexpr bool plain() const { return amount == 0 && extend_bits == 0 && !invert; }
+};
 
 struct Integer {
     Alu op;
@@ -24,23 +35,74 @@ struct Integer {
     Operand left;
     Operand right;
     ResultWidth width{ResultWidth::bits64};
+    FlagWrite flags{FlagWrite::preserve};
+    Modifier modifier{};
 };
 enum class MulDiv {
     multiply, multiply_high_signed, multiply_high_mixed, multiply_high_unsigned,
     divide_signed, divide_unsigned, remainder_signed, remainder_unsigned
 };
-struct ProductQuotient { MulDiv op; Reg destination, left, right; ResultWidth width{ResultWidth::bits64}; };
-struct PcRelative { Reg destination; std::uint64_t offset; };
-struct Load { Reg destination, base; std::uint64_t offset; std::uint8_t bytes; bool sign; };
-struct Store { Reg source, base; std::uint64_t offset; std::uint8_t bytes; };
+struct ProductQuotient {
+    MulDiv op;
+    Reg destination, left, right;
+    ResultWidth width{ResultWidth::bits64};
+    bool zero_divisor_returns_zero{};
+};
+struct MultiplyAdd { Reg destination, left, right, accumulator; ResultWidth width; bool subtract; ResultWidth inputs{ResultWidth::bits64}; };
+struct Insert { Reg destination; std::uint64_t mask, value; ResultWidth width; };
+enum class FieldWrite { zero, sign, merge };
+struct BitField {
+    Reg destination, source;
+    std::uint8_t rotate, last_bit;
+    ResultWidth width;
+    FieldWrite write;
+};
+struct PcRelative { Reg destination; std::uint64_t offset; std::uint64_t base_mask{~std::uint64_t{0}}; };
+enum class AddressUpdate : std::uint8_t { none, before, after };
+struct AddressForm {
+    AddressUpdate update{};
+    std::optional<Reg> index{};
+    Modifier index_modifier{};
+    bool pc_relative{};
+    std::uint8_t base_alignment{1};
+    constexpr bool plain() const {
+        return update == AddressUpdate::none && !index && !pc_relative && base_alignment == 1;
+    }
+};
+struct Load {
+    Reg destination, base;
+    std::uint64_t offset;
+    std::uint8_t bytes;
+    bool sign;
+    ResultWidth width{ResultWidth::bits64};
+    AddressForm address{};
+};
+struct Store { Reg source, base; std::uint64_t offset; std::uint8_t bytes; AddressForm address{}; };
+struct Pair {
+    Reg first, second, base;
+    std::uint64_t offset;
+    std::uint8_t bytes;
+    bool load;
+    AddressForm address;
+};
 struct Branch { Condition condition; Reg left, right; std::uint64_t offset; };
+enum class FlagCondition : std::uint8_t {
+    equal, unequal, carry, no_carry, negative, nonnegative, overflow, no_overflow,
+    unsigned_higher, unsigned_lower_equal, signed_ge, signed_lt, signed_gt, signed_le, always, also_always
+};
+struct FlagBranch { FlagCondition condition; std::uint64_t offset; };
+struct TestBranch { Reg source; std::uint64_t mask, offset; bool nonzero; };
+enum class SelectElse { unchanged, increment, invert, negate };
+struct Select { Reg destination, yes, no; FlagCondition condition; SelectElse otherwise; ResultWidth width; };
 struct Jump {
     Reg link;
     std::optional<Reg> base; // Empty uses the current PC.
     std::uint64_t offset;
     std::uint64_t target_mask;
+    bool fault_on_target{true};
 };
 enum class Effect { fence, environment_call, breakpoint };
-using Operation = std::variant<Integer, ProductQuotient, PcRelative, Load, Store, Branch, Jump, Effect>;
+using Operation = std::variant<Integer, ProductQuotient, MultiplyAdd, Insert, BitField, PcRelative,
+                               Load, Store, Pair, Branch, FlagBranch, TestBranch, Select, Jump, Effect>;
 
 }

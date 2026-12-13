@@ -25,6 +25,7 @@ test: $(BUILD)/xenarch $(BUILD)/core-tests
 	$(BUILD)/core-tests blocks
 	$(BUILD)/core-tests native
 	$(PYTHON) tests/integration.py $(BUILD)/xenarch $(BUILD)/fixtures
+	$(PYTHON) tests/aarch64_fixtures.py $(BUILD)/xenarch $(BUILD)/aarch64-fixtures
 
 SANITIZE_TARGETS ?= test
 
@@ -67,3 +68,13 @@ architectural: $(BUILD)/xenarch
 .PHONY: benchmark-release
 benchmark-release: freestanding $(BUILD)/fixtures/benchmark.elf
 	PYTHONPATH=tests $(PYTHON) tools/benchmark.py $(BUILD)/xenarch $(BUILD)/fixtures/benchmark.elf 		--qemu $(QEMU_REFERENCE) --c-guest $(BUILD)/freestanding $(BENCHMARK_ARGS)
+
+QEMU_AARCH64 ?= build-tools/qemu-arm/usr/bin/qemu-aarch64
+
+.PHONY: aarch64-lockstep
+aarch64-lockstep: $(BUILD)/lockstep-probe
+	$(PYTHON) tests/aarch64_lockstep.py $(BUILD)/lockstep-probe $(QEMU_AARCH64) $(BUILD)/aarch64-lockstep
+
+.PHONY: multiarch-workloads
+multiarch-workloads: $(BUILD)/xenarch
+	$(PYTHON) tests/multiarch_workloads.py $(BUILD)/xenarch $(QEMU_REFERENCE) $(QEMU_AARCH64) $(BUILD)/multiarch-workloads

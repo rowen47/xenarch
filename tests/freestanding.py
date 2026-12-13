@@ -31,16 +31,16 @@ def expected_digest():
     return f"{digest:016x}\n".encode()
 
 
-def build_guest(directory, isa="rv64im"):
+def build_guest(directory, isa="rv64im", program="paths"):
     directory.mkdir(parents=True, exist_ok=True)
     source = ROOT / "tests/c_guest"
-    assembly, code, start = (directory / name for name in ("paths.s", "paths.o", "start.o"))
+    assembly, code, start = (directory / name for name in (f"{program}.s", f"{program}.o", "start.o"))
     tool(GCC, "-std=c11", "-O2", "-ffreestanding", "-fno-builtin", "-fno-stack-protector",
          "-fno-pic", "-fno-pie", "-msmall-data-limit=0", "-mno-relax", f"-march={isa}", "-mabi=lp64",
-         "-S", "-o", assembly, source / "paths.c")
+         "-S", "-o", assembly, source / f"{program}.c")
     assemble(assembly, code, isa)
     assemble(source / "start.S", start, isa)
-    fixture = directory / "paths.elf"
+    fixture = directory / f"{program}.elf"
     link([start, code], fixture)
     return fixture
 

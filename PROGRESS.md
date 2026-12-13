@@ -81,3 +81,22 @@
 - Moved decoder selection and Linux register layout into guest frontend profiles. The existing fetch, interpreter, block cache, trace, ELF validation and native guard paths remain shared. Typed integer results distinguish 64-bit, sign-extending 32-bit and zero-extending 32-bit writes.
 - The RV64 build passed 69 CLI runs and the core suite. Optional process-level QEMU and GNU assembler checks were skipped by that invocation. Both pinned 76-fixture instruction suites, 41 native block-exit runs, 95 upstream architectural signatures and both compiled C fixtures passed separately.
 - The checkpoint precedes AArch64 enablement.
+
+## v0.2 dual-architecture checkpoint
+
+- Added AArch64 ELF and a freestanding integer frontend. A64 and RV64 share
+  typed execution, native guarded memory, cache, instruction budgets, fault
+  dispatch and instrumentation. The Linux ABI is bounded to write and exit.
+  Base update and paired memory operations, NZCV-dependent operations and
+  multiply/divide currently use portable fallback.
+- Both pinned QEMU models passed the step and native-exit comparisons. RV64
+  architectural signatures and regressions passed. Two shared C programs
+  matched Python and QEMU under both architecture profiles and all three
+  backends. Main remaining performance limits are A64 fallback frequency and
+  a measured RV64 native graph slowdown relative to the tag.
+- Restored the previous 80-byte fetch record by compacting explicit IR
+  metadata after an interpreter slowdown was observed. See BENCHMARKS.md
+  for the interleaved before/after measurements.
+- The compacted build passed the optimized and ASan/UBSan suites and produced
+  byte-identical host binaries in two build directories. Final differential
+  runs passed 24 A64 cases, 76 native RV64 fixtures and 41 RV64 block-exit cases.

@@ -432,6 +432,19 @@ void compressed_instructions() {
     check(std::holds_alternative<LoadError>(load_elf(bytes)));
 }
 
+void shared_cache_profiles() {
+    // Both fixtures begin at the same PC while using different frontend words.
+    auto riscv = program({imm(0x13, 0, 7, 1, 0)});
+    auto arm = program({0xd2800460}); // movz x0,#35; A64 x0 occupies slot 1.
+    arm.profile = GuestProfile::aarch64;
+    check(run_selected(riscv, {.instruction_limit = 1}).retired == 1);
+    check(run_selected(arm, {.instruction_limit = 1}).retired == 1);
+    check(riscv.cpu.reg(1) == 7 && arm.cpu.reg(1) == 35);
+    arm.cpu.pc = base;
+    arm.cpu.set_reg(1, 99);
+    check(run_selected(arm, {.instruction_limit = 1}).retired == 1 && arm.cpu.reg(1) == 35);
+}
+
 void properties() {
     std::mt19937_64 random(0x0058454e41524348ULL);
     const auto valid = elf_fixture();
@@ -482,6 +495,7 @@ int main(int argc, char** argv) {
     faults_and_limits();
     executable_validation();
     compressed_instructions();
+    shared_cache_profiles();
     properties();
     constexpr std::array names{"Interpreter: ", "Blocks: ", "Native: "};
     std::cout << names[static_cast<std::size_t>(backend)] << checks << " assertions passed, including 50,000 decoder and 5,000 ELF mutation inputs\n";

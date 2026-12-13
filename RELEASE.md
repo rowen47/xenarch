@@ -81,3 +81,6 @@ ASAN_OPTIONS=detect_leaks=0 make lockstep BUILD=build-sanitize \
 
 [Results](TEST_REPORT.md) · [Benchmarks](BENCHMARKS.md) · [Technical review](docs/REVIEW.md) ·
 [Research assessment](PRIOR_ART.md#experimental-sprint-assessment) · [Roadmap](ROADMAP.md)
+
+Development of the shared guest infrastructure and AArch64 profile is
+documented separately in [the v0.2 checkpoint guide](docs/V0.2.md).

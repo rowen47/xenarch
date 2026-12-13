@@ -53,3 +53,26 @@ and REMUW. These cases retire normally. [RISC-V M extension specification](https
 | 94 | exit_group | Same behavior for the single hart. |
 
 Any other syscall stops with an unsupported-syscall fault. Arguments use a0–a2 and the syscall number uses a7. This initial ABI is for freestanding test programs.
+
+## AArch64 integer profile
+
+The A64 decoder handles the following encoding families. Register options,
+width restrictions and reserved subencodings are checked during decoding.
+
+| Family | Encodings |
+| --- | --- |
+| Arithmetic | ADD/ADDS/SUB/SUBS in immediate, shifted-register and extended-register forms |
+| Logic and shifts | AND/ANDS, ORR, EOR including immediate masks and shifted-register forms. BIC, ORN, EON, BICS via operand inversion. LSLV, LSRV, ASRV, RORV and immediate aliases of SBFM/UBFM. |
+| Bit and move operations | MOVN, MOVZ, MOVK, SBFM, BFM, UBFM |
+| Multiply and divide | MADD, MSUB, SMADDL, SMSUBL, UMADDL, UMSUBL, SMULH, UMULH, SDIV, UDIV |
+| Conditional selection | CSEL, CSINC, CSINV, CSNEG |
+| Control | B, BL, B.cond, BR, BLR, RET, CBZ/CBNZ, TBZ/TBNZ |
+| Addresses and memory | ADR, ADRP, integer LDR/STR with unsigned, unscaled, register, pre- or post-index addressing, supported signed loads, integer literal loads, and W/X LDP/STP. Excludes writeback aliases with constrained results. |
+| Environment | NOP, BRK, SVC #0 |
+
+A64 W writes zero-extend, and flag-setting operations update NZCV even when Rd
+discards the result. A64 division by zero yields zero. Xenarch's memory policy
+requires natural alignment plus 16-byte SP alignment for SP-based memory
+operations. Pair transfers use one validated range. The narrower memory
+policy and precise pair recovery are Xenarch execution-environment choices.
+[Arm A64 reference](https://support.arm.com/documentation/ddi0596/2021-09/Base-Instructions)

@@ -44,10 +44,17 @@ Image load_elf(std::span<const std::uint8_t> file) {
         return LoadError{"expected little-endian ELF64 with a supported ABI"};
     }
     const auto elf_flags = field(file, 48, 4);
-    if (field(file, 16, 2) != ET_EXEC || field(file, 18, 2) != EM_RISCV ||
-        field(file, 20, 4) != EV_CURRENT || (elf_flags & ~std::uint64_t{EF_RISCV_RVC}) != 0 ||
+    const auto elf_machine = field(file, 18, 2);
+    std::optional<GuestProfile> profile;
+    if (elf_machine == EM_RISCV && (elf_flags & ~std::uint64_t{EF_RISCV_RVC}) == 0) {
+        profile = (elf_flags & EF_RISCV_RVC) != 0 ? GuestProfile::rv64imc : GuestProfile::rv64im;
+    } else if (elf_machine == EM_AARCH64 && elf_flags == 0) {
+        profile = GuestProfile::aarch64;
+    }
+    if (field(file, 16, 2) != ET_EXEC || !profile ||
+        field(file, 20, 4) != EV_CURRENT ||
         field(file, 52, 2) != elf_header_size || field(file, 54, 2) != program_header_size) {
-        return LoadError{"expected static RV64 ET_EXEC with base ABI flags and standard headers"};
+        return LoadError{"expected static RV64 or AArch64 ET_EXEC with supported ABI flags"};
     }
     const auto entry = field(file, 24, 8);
     const auto phoff = field(file, 32, 8);
@@ -57,7 +64,7 @@ Image load_elf(std::span<const std::uint8_t> file) {
         return LoadError{"invalid program header table"};
     }
     Machine machine;
-    machine.profile = (elf_flags & EF_RISCV_RVC) != 0 ? GuestProfile::rv64imc : GuestProfile::rv64im;
+    machine.profile = *profile;
     const auto alignment = machine.instruction_alignment();
     if (entry % alignment != 0) return LoadError{"misaligned entry point"};
     bool entry_backed = false;
@@ -87,13 +94,14 @@ Image load_elf(std::span<const std::uint8_t> file) {
         if (flags > (PF_R | PF_W | PF_X) || (flags & (PF_W | PF_X)) == (PF_W | PF_X)) {
             return LoadError{"invalid or writable-executable load segment"};
         }
-        if (filesz > memsz || !contains(file.size(), offset, filesz) ||
+        if (filesz > memsz || (filesz != 0 && !contains(file.size(), offset, filesz)) ||
             memsz > std::numeric_limits<std::uint64_t>::max() - address ||
             (align > 1 && (!std::has_single_bit(align) || address % align != offset % align))) {
             return LoadError{"invalid load segment size, range or alignment"};
         }
         if (memsz == 0) continue;
-        if (!machine.memory.map(address, memsz, permissions(flags), file.subspan(offset, filesz))) {
+        const auto initial = filesz == 0 ? std::span<const std::uint8_t>{} : file.subspan(offset, filesz);
+        if (!machine.memory.map(address, memsz, permissions(flags), initial)) {
             return LoadError{"load segment overlaps another mapping or exceeds the memory cap"};
         }
         if ((flags & PF_X) != 0 && entry >= address && contains(filesz, entry - address, alignment)) {

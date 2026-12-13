@@ -38,11 +38,11 @@ def elf(words, data=b"", bss=0):
     return elf_text(struct.pack(f"<{len(words)}I", *words), data, bss)
 
 
-def elf_text(text, data=b"", bss=0, compressed=False):
+def elf_text(text, data=b"", bss=0, compressed=False, machine=243):
     text_offset = 4096
     data_offset = (text_offset + len(text) + 4095) & ~4095
     ident = b"\x7fELF" + bytes([2, 1, 1]) + bytes(9)
-    header = struct.pack("<16sHHIQQQIHHHHHH", ident, 2, 243, 1, TEXT, 64, 0, int(compressed),
+    header = struct.pack("<16sHHIQQQIHHHHHH", ident, 2, machine, 1, TEXT, 64, 0, int(compressed),
                          64, 56, 2 if data or bss else 1, 0, 0, 0)
     # Include the ELF and program headers in the first mapping so reference
     # Linux user-mode loaders can locate the in-memory program header table.
