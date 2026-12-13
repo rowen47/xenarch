@@ -272,3 +272,14 @@
   RV64 graph and combined kernel were 5% and 7% slower than `95058d1`
   in the paired run. The workspace occupied about 1.5 GiB. See
   [BENCHMARKS.md](BENCHMARKS.md) for raw sample paths and uncertainty.
+
+## v0.2 additional BusyBox applets
+
+- The fractional-sort checkpoint `271c8d5` passed hosted CI.
+- The pinned BusyBox configuration now exercises `head`, `tail` and
+  `grep` alongside the original applets. The added paths run with stock
+  musl and the existing bounded syscall policy.
+- Nine applet invocations per architecture matched pinned QEMU on all
+  backends in optimized and ASan/UBSan builds. The allocator guard fault
+  also matched. These comparisons remain part of the optional local
+  application suite.

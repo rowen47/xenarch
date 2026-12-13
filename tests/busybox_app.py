@@ -19,7 +19,18 @@ UAPI = {
     "riscv64": ("rv-uapi.deb", "d21675d3b0b8865733f03eb50408d776d8d8da4ec71409ac7238ffeaf08b56bc"),
     "aarch64": ("arm-uapi.deb", "6a5a00b8ba8de66862e05493def87a5cbbb23b949601e45a5e3cbde56505cb6b"),
 }
-APPLETS = ("ECHO", "CAT", "CKSUM", "WC")
+APPLETS = ("ECHO", "CAT", "CKSUM", "WC", "HEAD", "TAIL", "GREP")
+SCENARIOS = (
+    (("echo", "xenarch"), 0),
+    (("cat", "payload.bin", "other.txt"), 0),
+    (("cksum", "payload.bin", "other.txt"), 0),
+    (("wc", "-lwc", "lines.txt", "other.txt"), 0),
+    (("head", "-n", "2", "lines.txt"), 0),
+    (("tail", "-n", "2", "lines.txt"), 0),
+    (("grep", "-n", "^a", "lines.txt"), 0),
+    (("grep", "no-match", "lines.txt"), 1),
+    (("grep", "[", "lines.txt"), 2),
+)
 
 
 def build_busybox(target, source, work, runtime, packages):
@@ -119,15 +130,14 @@ def main(args):
         work = args.directory / (target.arch + ("-stock" if args.stock_arm else ""))
         app = build_busybox(target, source, work, runtime, args.packages)
         staging = inputs(work)
-        for arguments in (("echo", "xenarch"), ("cat", "payload.bin", "other.txt"),
-                          ("cksum", "payload.bin", "other.txt"), ("wc", "-lwc", "lines.txt", "other.txt")):
+        for arguments, status in SCENARIOS:
             expected = outcome([qemu, "-cpu", target.cpu, app.name, *arguments], work)
-            assert expected[0] == 0, (arguments, expected)
+            assert expected[0] == status, (arguments, expected)
             for backend in BACKENDS:
                 actual = outcome([args.executable, "--backend", backend, "--linux", *staging,
                                   app, *arguments], work)
-                assert actual == expected, (target.arch, arguments, backend, actual[0], actual[2])
-            print(f"{target.arch}: BusyBox {arguments[0]} matched QEMU on all three backends", flush=True)
+                assert actual == expected, (target.arch, arguments, backend, actual, expected)
+        print(f"{target.arch}: {len(SCENARIOS)} BusyBox scenarios matched QEMU on all three backends", flush=True)
         verify_guard(args.executable, qemu, target, runtime)
         print(f"{target.arch}: heap guard fault matched the QEMU outcome", flush=True)
 

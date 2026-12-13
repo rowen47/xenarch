@@ -257,3 +257,11 @@ signaling NaNs, signed zero, subnormals, infinity, and both scalar widths.
   native block cases and 95 adapted architectural signatures. Both
   compiled workload oracles, reservation sequences and existing applet
   scenarios passed.
+
+## Additional BusyBox applets
+
+The expanded BusyBox 1.36.1 build matched pinned QEMU on stdout, stderr
+and status for nine scenarios on RV64 and AArch64, across all backends in
+optimized and ASan/UBSan builds. The new cases cover first and last lines,
+line-numbered basic regex matches, no match, and malformed regex syntax.
+The allocator guard fault comparison also passed on both guests.

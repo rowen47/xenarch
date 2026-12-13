@@ -34,10 +34,17 @@ The RV package supplies the rv64imac/lp64 multilib.
 
 ## Minimal static BusyBox
 
-BusyBox 1.36.1 builds from original source with `echo`, `cat`, `cksum`
-and `wc` enabled. All four match pinned QEMU on RV64 and AArch64 using
-each Xenarch backend. This configuration keeps the shell and networking
-applets disabled and links stock musl.
+BusyBox 1.36.1 builds from original source and links stock musl. The
+shell and networking applets are disabled. The following invocations
+match pinned QEMU on RV64 and AArch64 using each Xenarch backend.
+
+| Applet | Verified behavior |
+| --- | --- |
+| `echo` | Emits a literal argument |
+| `cat`, `cksum` | Reads multiple named inputs including binary data |
+| `wc -lwc` | Counts lines, words and bytes across named inputs |
+| `head -n 2`, `tail -n 2` | Selects the first or last two lines from a staged file |
+| `grep -n` | Matches a basic regex, reports no match and diagnoses malformed regex syntax |
 
 `make busybox-app` also checks the allocator guard. After one heap page is
 replaced by a fixed anonymous `PROT_NONE` mapping, the adjacent page remains
