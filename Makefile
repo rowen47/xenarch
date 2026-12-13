@@ -5,7 +5,7 @@ CPPFLAGS += -Iinclude
 CXXFLAGS ?= -O2 -g
 BASE_CXXFLAGS := -std=c++20 -Wall -Wextra -Wpedantic -Wconversion -Wsign-conversion -Wshadow
 CORE := $(patsubst src/%.cpp,$(BUILD)/src/%.o,$(filter-out src/main.cpp,$(wildcard src/*.cpp)))
-OBJECTS := $(CORE) $(BUILD)/src/main.o $(BUILD)/tests/core.o
+OBJECTS := $(CORE) $(BUILD)/src/main.o $(BUILD)/tests/core.o $(BUILD)/tests/lockstep_probe.o
 
 .PHONY: all test sanitize
 all: $(BUILD)/xenarch
@@ -37,3 +37,12 @@ benchmark: $(BUILD)/xenarch $(BUILD)/fixtures/benchmark.elf
 $(BUILD)/fixtures/benchmark.elf: tests/fixtures.py
 	mkdir -p $(@D)
 	PYTHONPATH=tests $(PYTHON) -c 'from pathlib import Path; from fixtures import benchmark; import sys; Path(sys.argv[1]).write_bytes(benchmark())' $@
+
+QEMU_REFERENCE ?= build-tools/qemu/usr/bin/qemu-riscv64
+
+.PHONY: lockstep
+lockstep: $(BUILD)/lockstep-probe
+	$(PYTHON) tests/lockstep.py $(BUILD)/lockstep-probe $(QEMU_REFERENCE) $(BUILD)/lockstep $(LOCKSTEP_ARGS)
+
+$(BUILD)/lockstep-probe: $(CORE) $(BUILD)/tests/lockstep_probe.o
+	$(CXX) $(LDFLAGS) $^ $(LDLIBS) -o $@

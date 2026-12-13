@@ -23,3 +23,10 @@
 - Two optimized builds in separate build directories in this checkout produced identical CLI SHA-256 digests.
 - Measured 21.65 million guest instructions/s for the interpreter and 117.58 million for portable blocks on a counting loop. The checkout including both optimized builds, sanitizer build, fixtures and local reference tools occupied about 48 MiB.
 - The next milestone is independent state and fault lockstep, with an adapter for architectural tests. Native lowering, broader Linux compatibility and isolation remain future work.
+
+## 4. RV64I architectural lockstep
+
+- Reused the public one-step API and added a test-only JSON Lines probe. The independent reference is QEMU 8.2.2, verified by the exact binary digest.
+- The 32-seed run passed 44 fixtures with 4,341 successful state comparisons, 34 exits, seven fault cases, three execution-environment policy cases, 72 ECALL boundaries and 258 observed memory-changing steps.
+- QEMU closes its GDB connection for IALIGN faults and dumps CPU exception 0. The harness compares the dump's PC and registers. QEMU also exposed its debugger descriptor to a guest write in the initial test design. The harness now checks reference syscalls before stepping and uses a negative descriptor to test EBADF independently of internal FDs.
+- The checkpoint 2b5562b regression suite still passes. Native translation and M remain pending at this milestone.

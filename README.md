@@ -26,3 +26,13 @@ The hello fixture prints `hello from RV64I` and exits with status 42. Tracing an
 - [Prior art](PRIOR_ART.md), [roadmap](ROADMAP.md), and [progress](PROGRESS.md)
 
 Only run locally generated or explicitly trusted inputs. The project is MIT-licensed. See [LICENSE](LICENSE).
+
+## Instruction lockstep
+
+Run `make lockstep` for the pinned QEMU instruction-level checks. Its default
+reference path is `build-tools/qemu/usr/bin/qemu-riscv64`. Set `QEMU_REFERENCE`
+to another path to the same binary. The test uses a private Unix-domain socket
+inside the build directory and requires local socket IPC. Configure the sequence
+range with `LOCKSTEP_ARGS='--seed 0x58454e01 --seeds 12'`. The harness writes
+`verified.json` on success and a JSON mismatch report and runnable minimized
+ELF on disagreement. [Reference contract](docs/adr/0004-qemu-lockstep.md)
