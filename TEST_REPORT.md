@@ -281,3 +281,12 @@ The allocator guard fault comparison also passed on both guests.
 - RV64 lockstep passed 76 fixtures per tested backend and 41 native block
   runs. All 95 selected architectural signatures, both compiled workload
   oracles, 72 CLI fixtures, and the existing utility regressions passed.
+
+## SQLite in-memory SQL
+
+`make sqlite-app` matched pinned QEMU stdout, stderr and exit status on
+both guests in optimized and ASan/UBSan builds, across all backends. A64
+lockstep passed 84 cases and 243 multi-instruction exits, including REV16,
+REV32, REV, the unallocated W variant, and both widths of SIMD-lane SCVTF
+and UCVTF. The LLVM fixture and 72 CLI and 10 QEMU process comparisons
+passed again. The local sanitizer run disabled leak detection.

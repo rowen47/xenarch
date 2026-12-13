@@ -295,3 +295,12 @@
   execution under the native backend.
 - Optimized regressions, Lua and BusyBox comparisons, 95 selected RV64
   signatures, 79 AArch64 QEMU cases and the RV64 lockstep suites passed.
+
+## Advanced applications · SQLite in memory
+
+- The pinned upstream SQLite 3.53.4 library and C probe match QEMU on
+  both guests and all three backends for in-memory SQL and transactions.
+- AArch64 reached REV and scalar-lane SCVTF in the image. Added the
+  corresponding byte-reversal and signed/unsigned scalar conversions.
+  Optimized and ASan/UBSan probes passed, with 84 AArch64 lockstep cases.
+  The in-memory probe required no new syscalls.

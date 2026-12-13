@@ -102,3 +102,7 @@ busybox-app: runtime-app
 .PHONY: lua-app
 lua-app: $(BUILD)/xenarch
 	$(PYTHON) tests/lua_app.py $(BUILD)/xenarch $(QEMU_REFERENCE) $(QEMU_AARCH64) $(APP_ARCHIVES) $(RUNTIME_PACKAGES) $(BUILD)/lua-app
+
+.PHONY: sqlite-app
+sqlite-app: $(BUILD)/xenarch
+	$(PYTHON) tests/sqlite_app.py $(BUILD)/xenarch $(QEMU_REFERENCE) $(QEMU_AARCH64) $(APP_ARCHIVES) $(RUNTIME_PACKAGES) $(BUILD)/sqlite-app

@@ -63,7 +63,7 @@ width restrictions and reserved subencodings are checked during decoding.
 | --- | --- |
 | Arithmetic | ADD/ADDS/SUB/SUBS in immediate, shifted-register and extended-register forms. W/X ADC, ADCS, SBC and SBCS. |
 | Logic and shifts | AND/ANDS, ORR, EOR including immediate masks and shifted-register forms. BIC, ORN, EON, BICS via operand inversion. LSLV, LSRV, ASRV, RORV and immediate aliases of SBFM/UBFM. |
-| Bit and move operations | MOVN, MOVZ, MOVK, SBFM, BFM, UBFM, RBIT, CLZ, EXTR |
+| Bit and move operations | MOVN, MOVZ, MOVK, SBFM, BFM, UBFM, RBIT, REV16, REV32 X, REV W/X, CLZ, EXTR |
 | Multiply and divide | MADD, MSUB, SMADDL, SMSUBL, UMADDL, UMSUBL, SMULH, UMULH, SDIV, UDIV |
 | Conditional selection and flags | CSEL, CSINC, CSINV, CSNEG, CCMP and CCMN with a register or immediate |
 | Control | B, BL, B.cond, BR, BLR, RET, CBZ/CBNZ, TBZ/TBNZ |
@@ -71,6 +71,7 @@ width restrictions and reserved subencodings are checked during decoding.
 | ABI register transfers | D/Q LDR and STR with unsigned, unscaled, indexed or writeback addressing, and D/Q LDP and STP with offset or writeback |
 | Floating-point and SIMD subset | S/D FMOV including scalar immediates, W/S and X/D bit moves, X moves to and from the upper D lane, vector ORR and byte DUP in 8B/16B forms, D-lane UMOV, D/2D byte-mask MOVI and immediate D SHL. S/D FCMP and FCMPE accept a register or zero. S/D FADD, FSUB and FMUL use default FPCR. SCVTF and UCVTF convert W/X integer or fixed-point inputs to S/D. MRS FPCR reads zero, and MRS/MSR FPSR expose cumulative status. |
 | Scalar operations used by Lua | S/D FDIV, FSQRT, FABS, FNEG, FRINTM, FRINTP, FRINTZ, FCCMP/FCCMPE, FMADD/FMSUB/FNMADD/FNMSUB. FCVTZS and FCVTZU convert S/D to the W/X general register or S/D SIMD lane forms. |
+| Scalar SIMD conversions | S/D SCVTF and UCVTF accept a signed or unsigned integer from the matching S/D lane. |
 | Exclusives | W/X LDXR, LDAXR, STXR and STLXR. Constrained status/data and status/base aliases are rejected. |
 | Environment | NOP, BRK, SVC #0, MRS/MSR of TPIDR_EL0, CLREX and DMB ISH. BTI, PACIASP and AUTIASP use their architectural hint behavior with guarded pages and pointer authentication absent. |
 

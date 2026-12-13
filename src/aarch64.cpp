@@ -257,8 +257,16 @@ std::optional<ir::Operation> decode(std::uint32_t word) {
     if ((word & 0xffffffe0U) == 0xd51b4420U) return FpRegister{rd, FpRegisterAccess::write_status};
     // Report DC ZVA prohibited. This profile uses ordinary stores instead.
     if ((word & 0xffffffe0U) == 0xd53b00e0U) return Integer{Alu::add, rd, zero, std::uint64_t{16}, x64};
-    if ((word & 0x7ffffc00U) == 0x5ac00000U) return BitTransform{rd, rn, width, BitTransformKind::reverse};
-    if ((word & 0x7ffffc00U) == 0x5ac01000U) return BitTransform{rd, rn, width, BitTransformKind::count_leading_zero};
+    switch (word & 0x7ffffc00U) {
+    case 0x5ac00000U: return BitTransform{rd, rn, width, BitTransformKind::reverse};
+    case 0x5ac00400U: return BitTransform{rd, rn, width, BitTransformKind::reverse_bytes16};
+    case 0x5ac00800U: return BitTransform{rd, rn, width, BitTransformKind::reverse_bytes32};
+    case 0x5ac00c00U:
+        if (!full) return {};
+        return BitTransform{rd, rn, width, BitTransformKind::reverse_bytes64};
+    case 0x5ac01000U: return BitTransform{rd, rn, width, BitTransformKind::count_leading_zero};
+    default: break;
+    }
     const auto vector_move = [&](bool to_vector, std::uint8_t bytes, std::uint8_t offset) {
         return VectorMove{to_vector ? rn : rd, static_cast<std::uint8_t>(field(word, to_vector ? 0 : 5, 5)),
                           offset, bytes, to_vector};
@@ -337,6 +345,9 @@ std::optional<ir::Operation> decode(std::uint32_t word) {
         const auto scale = static_cast<std::uint8_t>(64 - field(word, 10, 6));
         if (scale > bits) return {};
         return FpFromInteger{vd, fp_bytes, rn, width, field(word, 16) == 0, scale};
+    }
+    if ((word & 0xdfbffc00U) == 0x5e21d800U) {
+        return FpFromInteger{vd, fp_bytes, vn, fp_bytes == 8 ? x64 : w32, field(word, 29) == 0};
     }
     if ((word & 0xbffffc00U) == 0x0e010c00U) {
         return VectorDuplicateByte{rn, vd, static_cast<std::uint8_t>(field(word, 30) ? 16 : 8)};

@@ -198,6 +198,14 @@ std::uint64_t bit_transform(const BitTransform& op, std::uint64_t value) {
         return static_cast<std::uint64_t>(narrow ? std::countl_zero(static_cast<std::uint32_t>(value)) :
                                                   std::countl_zero(value));
     }
+    if (op.kind != BitTransformKind::reverse) {
+        constexpr std::uint64_t bytes = 0x00ff00ff00ff00ffULL;
+        value = ((value & bytes) << 8) | ((value >> 8) & bytes);
+        if (op.kind == BitTransformKind::reverse_bytes16) return value;
+        constexpr std::uint64_t words = 0x0000ffff0000ffffULL;
+        value = ((value & words) << 16) | ((value >> 16) & words);
+        return op.kind == BitTransformKind::reverse_bytes32 ? value : std::rotl(value, 32);
+    }
     std::uint64_t reversed{};
     for (unsigned i = 0; i < (narrow ? 32U : 64U); ++i) {
         reversed = (reversed << 1) | (value & 1);
@@ -380,7 +388,7 @@ std::optional<Fault> apply(Machine& machine, const Instruction& instruction, uns
             if (op.write) cpu.thread_pointer = cpu.reg(op.reg.index);
             else cpu.set_reg(op.reg.index, cpu.thread_pointer);
         } else if constexpr (std::is_same_v<T, BitTransform>) {
-            cpu.set_reg(op.destination.index, bit_transform(op, cpu.reg(op.source.index)));
+            cpu.set_reg(op.destination.index, writeback(bit_transform(op, cpu.reg(op.source.index)), op.width));
         } else if constexpr (std::is_same_v<T, ExtractPair>) {
             const auto bits = is_32_bit(op.width) ? 32U : 64U;
             const auto low = cpu.reg(op.low.index) & low_mask(bits);
@@ -471,7 +479,10 @@ std::optional<Fault> apply(Machine& machine, const Instruction& instruction, uns
             cpu.vectors[op.destination] = value;
         } else if constexpr (std::is_same_v<T, FpFromInteger>) {
             std::array<std::uint8_t, 16> value{};
-            const auto bits = integer_to_float(cpu.reg(op.source.index), op, cpu.fpsr);
+            const auto* general = std::get_if<Reg>(&op.source);
+            const auto input = general ? cpu.reg(general->index) :
+                little_endian(std::span(cpu.vectors[std::get<std::uint8_t>(op.source)]).first(op.bytes));
+            const auto bits = integer_to_float(input, op, cpu.fpsr);
             put_bytes(std::span(value).first(op.bytes), bits);
             cpu.vectors[op.destination] = value;
         } else if constexpr (std::is_same_v<T, FpUnary>) {

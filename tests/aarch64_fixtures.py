@@ -168,6 +168,7 @@ def native_cases():
     yield floating_point_case()
     yield floating_constants()
     yield carry_arithmetic()
+    yield byte_reverse()
     yield Case("simd-memory", tuple(setup() + [
         mov(4, 0x7fa7),
         0x4e010c80, 0x0e010c81,             # DUP V0.16B,V1.8B from W4
@@ -276,6 +277,16 @@ def carry_arithmetic():
     values = (0, 1 << 63, MASK, MASK, 0, 1 << 31, MASK >> 1, MASK)
     data = struct.pack("<4Q", *operands).ljust(MEMORY_SIZE, b"\0")
     return Case("carry-arithmetic", tuple(words + write(64) + end(0)), data, struct.pack("<8Q", *values))
+
+
+def byte_reverse():
+    words = setup() + [mem(0, 28, 0)]
+    words += [0x5ac00401, 0xdac00402, 0x5ac00803, 0xdac00804, 0xdac00c05]
+    words += [mem(reg, 28, 8 * (reg - 1), load=False) for reg in range(1, 6)]
+    data = struct.pack("<Q", 0x0102030405060708).ljust(MEMORY_SIZE, b"\0")
+    expected = struct.pack("<5Q", 0x06050807, 0x0201040306050807, 0x08070605,
+                           0x0403020108070605, 0x0807060504030201)
+    return Case("byte-reverse", tuple(words + write(len(expected)) + end(0)), data, expected)
 
 
 def binary_fp(*, wide, kind="multiply"):
@@ -412,6 +423,16 @@ def floating_round_edges():
     return floating_arithmetic("floating-round-edge", [row[:3] for row in cases], [row[3:] for row in cases])
 
 
+def scalar_lane_conversion():
+    cases = (
+        (0x5e21d804, 0xfffffffd, 0, 0xc0400000, 0),  # SCVTF S4,S0, -3
+        (0x5e61d804, 1 << 63, 0, 0xc3e0000000000000, 0),
+        (0x7e21d804, 0xffffffff, 0, 0x4f800000, 16),
+        (0x7e61d804, MASK, 0, 0x43f0000000000000, 16),
+    )
+    return floating_arithmetic("scalar-lane-conversion", [row[:3] for row in cases], [row[3:] for row in cases])
+
+
 def floating_fused_edges():
     d = lambda value: struct.unpack("<Q", struct.pack("<d", value))[0]
     fmadd = 0x1f410804
@@ -490,6 +511,7 @@ def faults():
     # SCVTF D4,W0,#33 is unallocated for the 32-bit input form.
     invalid_scale = conversion_fp(wide=True, full=False, signed=True, fraction=33)
     yield Case("invalid-fp-scale", tuple(prefix + [invalid_scale]), data, fault="illegal-instruction")
+    yield Case("invalid-rev", tuple(prefix + [0x5ac00c04]), data, fault="illegal-instruction")
     yield Case("breakpoint", tuple(prefix + [0xd4200000]), data, fault="breakpoint")
     yield Case("write-rx", tuple(prefix + [mov(1, 1, 1), mem(0, 1, 0, load=False)]), data,
                fault="store-access-fault")
@@ -527,7 +549,7 @@ def integration(executable, directory):
     import subprocess
     directory.mkdir(parents=True, exist_ok=True)
     fault_cases = list(faults())
-    cases = [vector_case(), writeback_case(), carry_arithmetic(), floating_constants(),
+    cases = [vector_case(), writeback_case(), carry_arithmetic(), byte_reverse(), floating_constants(), scalar_lane_conversion(),
              floating_edges(), floating_add_edges(), floating_math_edges(), floating_round_edges(),
              floating_fused_edges(), *fault_cases]
     for case in cases:

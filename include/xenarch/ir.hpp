@@ -126,7 +126,7 @@ struct Jump {
     bool fault_on_target{true};
 };
 struct ThreadPointer { Reg reg; bool write; };
-enum class BitTransformKind : std::uint8_t { reverse, count_leading_zero };
+enum class BitTransformKind : std::uint8_t { reverse, count_leading_zero, reverse_bytes16, reverse_bytes32, reverse_bytes64 };
 struct BitTransform { Reg destination, source; ResultWidth width; BitTransformKind kind; };
 struct ExtractPair { Reg destination, high, low; std::uint8_t offset; ResultWidth width; };
 struct VectorTransfer {
@@ -156,7 +156,7 @@ enum class FpBinaryKind : std::uint8_t { multiply, add, subtract, divide };
 struct FpBinary { std::uint8_t destination, left, right, bytes; FpBinaryKind kind; };
 struct FpFromInteger {
     std::uint8_t destination, bytes;
-    Reg source;
+    std::variant<Reg, std::uint8_t> source; // General register or scalar SIMD lane index.
     ResultWidth width;
     bool signed_input;
     std::uint8_t fraction_bits{};

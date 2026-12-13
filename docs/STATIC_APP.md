@@ -19,6 +19,21 @@ and subprocess calls cannot reach the host. Interactive terminal behavior,
 OS signal delivery, wall-clock accuracy and writable files are outside
 this profile. [Verification details](../TEST_REPORT.md)
 
+## SQLite in-memory library probe
+
+`make sqlite-app` builds the upstream SQLite 3.53.4 amalgamation with
+stock static musl and a small C client. Place `sqlite-amalgamation-3530400.zip`
+under `APP_ARCHIVES`. The runner verifies the upstream SHA3-256 and builds
+with `SQLITE_THREADSAFE=0`, `SQLITE_OMIT_LOAD_EXTENSION` and
+`SQLITE_TEMP_STORE=3`. These select a single-threaded library with memory
+temporary storage and no dynamically loaded extensions.
+
+The client opens `:memory:` and checks table creation, inserts, filtered
+and ordered selects, count/sum/average, commit and rollback. Both guest
+architectures match pinned QEMU across all backends. File-backed databases,
+WAL, concurrent connections and the SQLite CLI remain outside this probe.
+[SQLite downloads and checksums](https://www.sqlite.org/download.html)
+
 ## Upstream sbase utilities
 
 `make runtime-app` builds original sbase 0.1 sources with musl 1.2.5 and
