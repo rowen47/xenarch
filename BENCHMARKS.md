@@ -126,3 +126,37 @@ was 51.77 ms before and 51.33 ms after. That does not resolve the timing gap
 against the v0.1 tagged build reported above. Raw sample times for the
 follow-up comparison are in `build/multiarch-workloads/native-expanded.json`
 for this checkout.
+
+## Native block dispatch
+
+An instrumented RV64IMC graph run counted 6,184,441 native block calls,
+31 native compilation attempts, 244 fetches, and 330,208 portable
+instructions. It retired 3,845,204 generated memory instructions with no
+guard misses. The call counts point to hot dispatch overhead. Hardware
+counters were unavailable under the existing perf policy, and the gprof
+run yielded no timing samples for this short workload. Disassembly exposed
+an out-of-line wrapper and a software population count on successful memory
+blocks. Dispatch now invokes the generated leaf directly and counts a
+complete block's memory instructions at translation time. Guard exits still
+count only the retired prefix. Lowering, guest register mapping, cache
+indexing and guard predicates were unchanged in this experiment.
+
+Rebuilt v0.1 and current Xenarch with GCC 13.3 and ran five rotated samples
+after one warm-up, pinned to the same host logical CPU. The values below
+are median end-to-end milliseconds from checked output. Pinned QEMU 8.2.2
+ran the same guest ELF. The previous Xenarch native build is `f7e613c`.
+
+| Workload | Guest | Interpreter | Blocks | Native | Previous native | v0.1 native | QEMU |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Paths | RV64IMC | 767.26 | 178.28 | 34.84 | 51.13 | 45.20 | 10.54 |
+| Paths | AArch64 | 735.63 | 182.65 | 35.83 | 47.11 | — | 13.19 |
+| Sort/matrix/recursive checksum | RV64IMC | 69.58 | 17.68 | 5.05 | 5.92 | 5.84 | 3.49 |
+| Sort/matrix/recursive checksum | AArch64 | 60.23 | 17.27 | 6.69 | 7.47 | — | 4.25 |
+
+Current RV64 native graph samples spanned 34.65–35.75 ms, versus
+51.01–51.51 ms at `f7e613c` and 44.93–45.22 ms at the rebuilt v0.1 tag.
+The dispatch changes eliminate the previously observed graph regression
+in this run. This measures their combined effect on these workloads.
+The benchmark script accepts an optional final argument for the previous
+native executable and writes individual samples to
+`build/multiarch-workloads/performance.json`.

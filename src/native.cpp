@@ -17,12 +17,6 @@ struct Window {
     std::uint8_t* host_base;
 };
 
-// System V returns this pair of INTEGER-class eightbytes in RAX and RDX.
-struct Exit {
-    std::uint64_t pc;
-    std::uint64_t retired;
-};
-
 // SysV AMD64 leaf function. RDI points to the register bank and RSI to NZCV. Only
 // RAX, RCX, RDX, R8 and flags are clobbered. Returns the materialized exit.
 class Emitter {
@@ -345,14 +339,6 @@ void NativeCode::Release::operator()(void* mapping) const noexcept {
     munmap(mapping, length);
 }
 
-std::size_t NativeCode::execute(Cpu& cpu) const {
-    using Entry = Exit (*)(std::uint64_t*, std::uint8_t*);
-    const auto entry = std::bit_cast<Entry>(mapping.get());
-    const auto exit = entry(cpu.registers_.data(), &cpu.nzcv);
-    cpu.pc = exit.pc;
-    return static_cast<std::size_t>(exit.retired);
-}
-
 NativeCode NativeCode::compile(std::span<const FetchResult> block, Machine& machine,
                                std::uint64_t pc) {
     // Sample a permitted contiguous region. Its address, rights and backing
@@ -414,7 +400,7 @@ NativeCode NativeCode::compile(std::span<const FetchResult> block, Machine& mach
     std::unique_ptr<void, NativeCode::Release> mapping(raw, {length});
     std::memcpy(raw, emitter.bytes.data(), length);
     if (mprotect(raw, length, PROT_READ | PROT_EXEC) != 0) return {};
-    return {std::move(mapping), count, memory_mask};
+    return {std::move(mapping), count, memory_mask, static_cast<unsigned>(std::popcount(memory_mask))};
 }
 
 }
@@ -424,7 +410,6 @@ NativeCode NativeCode::compile(std::span<const FetchResult> block, Machine& mach
 namespace xenarch::detail {
 
 void NativeCode::Release::operator()(void*) const noexcept {}
-std::size_t NativeCode::execute(Cpu&) const { return 0; }
 NativeCode NativeCode::compile(std::span<const FetchResult>, Machine&, std::uint64_t) { return {}; }
 
 }

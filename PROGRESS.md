@@ -129,3 +129,15 @@
   Both compiled workloads matched the previous oracle outputs.
 - Pairs outside one native region fall back to checked element accesses.
   RV64 native performance and Linux process startup are the next tasks.
+
+## v0.2 native block dispatch performance
+
+- The AArch64 native memory checkpoint `f7e613c` passed hosted CI.
+- Profiling counted 6.18 million RV64 graph native block calls, 31
+  translations and no guard misses. Native dispatch now calls the generated
+  leaf inline and uses precomputed memory retirement counts on full exits.
+- The RV64 graph median fell from 51.13 to 34.84 ms on five interleaved
+  samples. The rebuilt v0.1 tag measured 45.20 ms. The A64 graph median
+  fell from 47.11 to 35.83 ms. See BENCHMARKS.md for all workloads.
+- Pinned QEMU block and step regressions preserved exit state and
+  retirement counts. The Linux process compatibility milestone follows.

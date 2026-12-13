@@ -70,10 +70,9 @@ RunResult run_blocks(Machine& machine, const RunOptions& options) {
             const bool guard_miss = i < block.native.instructions;
             result.retired += i;
             result.native_retired += i;
-            if (block.native.memory_mask != 0) {
-                result.native_memory_retired += static_cast<unsigned>(
-                    std::popcount(block.native.memory_mask & ((std::uint32_t{1} << i) - 1)));
-            }
+            result.native_memory_retired += guard_miss ? static_cast<unsigned>(
+                std::popcount(block.native.memory_mask & ((std::uint32_t{1} << i) - 1))) :
+                block.native.memory_instructions;
             result.native_guard_misses += guard_miss;
             if (options.observe_native) {
                 options.observe_native(machine, {key, result.retired, result.native_retired,

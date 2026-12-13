@@ -25,7 +25,7 @@ def evaluate(commands, output, count):
     return samples
 
 
-def main(executable, baseline, qemu_rv, qemu_arm, directory):
+def main(executable, baseline, qemu_rv, qemu_arm, directory, previous=None):
     verify_reference(qemu_rv)
     verify_reference(qemu_arm, AARCH64_SHA256)
     results = {}
@@ -38,6 +38,8 @@ def main(executable, baseline, qemu_rv, qemu_arm, directory):
             commands = {name: execution(executable, fixture, name, count) for name in backends}
             if arch == "rv64imc":
                 commands.update({f"v0.1-{name}": execution(baseline, fixture, name, count) for name in backends})
+            if previous is not None:
+                commands["previous-native"] = execution(previous, fixture, "native", count)
             commands["qemu"] = [qemu, "-cpu", cpu, fixture]
             samples = evaluate(commands, expected, count)
             results[f"{program}-{arch}"] = {"retired": count, "samples": samples}
