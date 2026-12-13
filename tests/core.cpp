@@ -1,0 +1,375 @@
+#include "xenarch/bits.hpp"
+#include "xenarch/elf.hpp"
+#include "xenarch/rv64.hpp"
+
+#include <algorithm>
+#include <cstdlib>
+#include <iostream>
+#include <limits>
+#include <random>
+#include <sstream>
+#include <source_location>
+
+namespace {
+
+using namespace xenarch;
+constexpr unsigned r = static_cast<unsigned>(Access::read);
+constexpr unsigned w = static_cast<unsigned>(Access::write);
+constexpr unsigned x = static_cast<unsigned>(Access::execute);
+constexpr std::uint64_t base = 0x10000;
+constexpr auto ones = std::numeric_limits<std::uint64_t>::max();
+constexpr auto high = std::uint64_t{1} << 63;
+std::size_t checks{};
+
+void check(bool condition, std::source_location where = std::source_location::current()) {
+    ++checks;
+    if (!condition) {
+        std::cerr << where.file_name() << ':' << where.line() << " failed check " << checks << '\n';
+        std::exit(1);
+    }
+}
+
+constexpr std::uint32_t reg(unsigned opcode, unsigned f3, unsigned f7, unsigned rd = 3,
+                            unsigned a = 1, unsigned b = 2) {
+    return (f7 << 25) | (b << 20) | (a << 15) | (f3 << 12) | (rd << 7) | opcode;
+}
+
+constexpr std::uint32_t imm(unsigned opcode, unsigned f3, unsigned value, unsigned rd = 3,
+                            unsigned a = 1) {
+    return ((value & 0xfff) << 20) | (a << 15) | (f3 << 12) | (rd << 7) | opcode;
+}
+
+constexpr std::uint32_t branch(unsigned f3, unsigned offset) {
+    return ((offset & 0x1000) << 19) | ((offset & 0x7e0) << 20) | (2U << 20) |
+           (1U << 15) | (f3 << 12) | ((offset & 0x1e) << 7) | ((offset & 0x800) >> 4) | 0x63;
+}
+
+constexpr std::uint32_t jump(unsigned rd, unsigned offset) {
+    return ((offset & 0x100000) << 11) | ((offset & 0x7fe) << 20) |
+           ((offset & 0x800) << 9) | (offset & 0xff000) | (rd << 7) | 0x6f;
+}
+
+void put(std::span<std::uint8_t> bytes, std::size_t offset, unsigned width, std::uint64_t value) {
+    for (unsigned i = 0; i < width; ++i) bytes[offset + i] = static_cast<std::uint8_t>(value >> (8 * i));
+}
+
+Machine program(std::initializer_list<std::uint32_t> words) {
+    std::vector<std::uint8_t> bytes(words.size() * 4);
+    std::size_t offset = 0;
+    for (auto word : words) {
+        put(bytes, offset, 4, word);
+        offset += 4;
+    }
+    Machine machine;
+    check(machine.memory.map(base, bytes.size(), x, bytes));
+    machine.cpu.pc = base;
+    return machine;
+}
+
+void evaluate(std::uint32_t word, std::uint64_t lhs, std::uint64_t rhs, std::uint64_t expected,
+              std::source_location where = std::source_location::current()) {
+    auto machine = program({word});
+    machine.cpu.set_reg(1, lhs);
+    machine.cpu.set_reg(2, rhs);
+    auto result = run(machine, {.instruction_limit = 1});
+    check(result.stop == Stop::instruction_limit && result.retired == 1, where);
+    check(machine.cpu.reg(3) == expected && machine.cpu.pc == base + 4 && machine.cpu.reg(0) == 0, where);
+}
+
+void fault_is(const RunResult& result, Cause cause, std::uint64_t value,
+              std::source_location where = std::source_location::current()) {
+    check(result.stop == Stop::fault && result.fault == Fault{cause, value}, where);
+}
+
+void arithmetic() {
+    evaluate(reg(0x33, 0, 0), ones, 1, 0);
+    evaluate(reg(0x33, 0, 0x20), 0, 1, ones);
+    evaluate(reg(0x33, 1, 0), 1, 127, high);
+    evaluate(reg(0x33, 2, 0), high, 0, 1);
+    evaluate(reg(0x33, 3, 0), high, 0, 0);
+    evaluate(reg(0x33, 4, 0), 0xff00, 0xf0f0, 0x0ff0);
+    evaluate(reg(0x33, 5, 0), high, 127, 1);
+    evaluate(reg(0x33, 5, 0x20), high, 127, ones);
+    evaluate(reg(0x33, 6, 0), 0xf00, 0xf0, 0xff0);
+    evaluate(reg(0x33, 7, 0), 0xf00, 0xf0f, 0xf00);
+
+    evaluate(imm(0x13, 0, 0x800), 0, 0, ones - 2047);
+    evaluate(imm(0x13, 2, 0xfff), high, 0, 1);
+    evaluate(imm(0x13, 3, 0xfff), ones - 1, 0, 1);
+    evaluate(imm(0x13, 4, 0xfff), 0xf, 0, ones - 15);
+    evaluate(imm(0x13, 6, 0x800), 1, 0, ones - 2046);
+    evaluate(imm(0x13, 7, 0x7ff), ones, 0, 2047);
+    evaluate(imm(0x13, 1, 63), 1, 0, high);
+    evaluate(imm(0x13, 5, 63), high, 0, 1);
+    evaluate(imm(0x13, 5, 0x43f), high, 0, ones);
+
+    evaluate(reg(0x3b, 0, 0), 0x7fffffff, 1, 0xffffffff80000000ULL);
+    evaluate(reg(0x3b, 0, 0x20), 0x123400000000ULL, 1, ones);
+    evaluate(reg(0x3b, 1, 0), 1, 63, 0xffffffff80000000ULL);
+    evaluate(reg(0x3b, 5, 0), 0xaabbccdd80000000ULL, 63, 1);
+    evaluate(reg(0x3b, 5, 0x20), 0x80000000, 63, ones);
+    evaluate(imm(0x1b, 0, 1), 0x7fffffff, 0, 0xffffffff80000000ULL);
+    evaluate(imm(0x1b, 1, 31), 1, 0, 0xffffffff80000000ULL);
+    evaluate(imm(0x1b, 5, 31), 0x80000000, 0, 1);
+    evaluate(imm(0x1b, 5, 0x41f), 0x80000000, 0, ones);
+    evaluate(0x800001b7, 0, 0, 0xffffffff80000000ULL);
+    evaluate(0xfffff197, 0, 0, base - 4096);
+    evaluate(0x7ffff1b7, 0, 0, 0x7ffff000);
+
+    auto zero = program({imm(0x13, 0, 99, 0, 0), imm(0x13, 0, 7, 3, 0)});
+    zero.cpu.set_reg(0, 42);
+    check(run(zero, {.instruction_limit = 2}).retired == 2);
+    check(zero.cpu.reg(0) == 0 && zero.cpu.reg(3) == 7);
+}
+
+void memory() {
+    Memory memory(16);
+    check(memory.map(100, 4, r | w));
+    check(memory.map(104, 4, r));
+    check(memory.map(108, 4, x));
+    check(!memory.map(103, 1, r));
+    check(!memory.map(110, 4, r));
+    check(!memory.map(200, 1, w | x));
+    check(!memory.map(200, 5, r));
+    check(!memory.map(ones - 2, 8, r));
+    const std::array<std::uint8_t, 4> data{1, 2, 3, 4};
+    check(memory.write(100, data));
+    check(!memory.write(102, data));
+    std::array<std::uint8_t, 4> buffer{9, 9, 9, 9};
+    check(memory.read(102, buffer));
+    check(buffer == std::array<std::uint8_t, 4>{3, 4, 0, 0});
+    check(!memory.read(105, buffer) && buffer == std::array<std::uint8_t, 4>{3, 4, 0, 0});
+    check(!memory.read(ones - 1, buffer));
+    check(!memory.fetch(104, buffer) && memory.fetch(108, buffer));
+    check(memory.write(ones, {}));
+
+    constexpr std::array<std::uint8_t, 8> sign_data{0x80, 0x80, 0x80, 0x80, 1, 2, 3, 0x80};
+    constexpr std::array<std::uint64_t, 7> expected{
+        0xffffffffffffff80ULL, 0xffffffffffff8080ULL, 0xffffffff80808080ULL,
+        0x8003020180808080ULL, 0x80, 0x8080, 0x80808080
+    };
+    for (unsigned f3 = 0; f3 < expected.size(); ++f3) {
+        auto machine = program({imm(0x03, f3, 0xff8)});
+        check(machine.memory.map(0x20000, 8, r, sign_data));
+        machine.cpu.set_reg(1, 0x20008);
+        check(run(machine, {.instruction_limit = 1}).retired == 1);
+        check(machine.cpu.reg(3) == expected[f3]);
+    }
+    for (unsigned f3 = 0; f3 < 4; ++f3) {
+        // S-type -8 uses high 7 bits 0x7f and low 5 bits 24.
+        auto machine = program({reg(0x23, f3, 0x7f, 24)});
+        check(machine.memory.map(0x20000, 8, r | w));
+        machine.cpu.set_reg(1, 0x20008);
+        machine.cpu.set_reg(2, 0x123456789abcdef0ULL);
+        check(run(machine, {.instruction_limit = 1}).retired == 1);
+        std::array<std::uint8_t, 8> actual{}, expected_bytes{};
+        put(expected_bytes, 0, 1U << f3, 0x123456789abcdef0ULL);
+        check(machine.memory.read(0x20000, actual) && actual == expected_bytes);
+    }
+    auto to_zero = program({imm(0x03, 2, 0, 0)});
+    to_zero.cpu.set_reg(1, 0x20000);
+    fault_is(run(to_zero), Cause::load_access, 0x20000);
+    check(to_zero.cpu.pc == base);
+
+    auto misload = program({imm(0x03, 3, 0)});
+    misload.cpu.set_reg(1, 0x20001);
+    misload.cpu.set_reg(3, 123);
+    fault_is(run(misload), Cause::load_misaligned, 0x20001);
+    check(misload.cpu.reg(3) == 123);
+
+    auto store = program({reg(0x23, 3, 0, 0)});
+    store.cpu.set_reg(1, base + 1);
+    fault_is(run(store), Cause::store_misaligned, base + 1);
+    store.cpu.set_reg(1, base);
+    fault_is(run(store), Cause::store_access, base);
+}
+
+void control_flow() {
+    constexpr std::array<unsigned, 6> f3s{0, 1, 4, 5, 6, 7};
+    constexpr std::array<bool, 6> is_taken{false, true, true, false, false, true};
+    for (std::size_t i = 0; i < f3s.size(); ++i) {
+        auto machine = program({branch(f3s[i], 8)});
+        machine.cpu.set_reg(1, ones);
+        machine.cpu.set_reg(2, 1);
+        check(run(machine, {.instruction_limit = 1}).retired == 1);
+        check(machine.cpu.pc == base + (is_taken[i] ? 8 : 4));
+    }
+    auto backward = program({branch(0, 0x1ffc)});
+    check(run(backward, {.instruction_limit = 1}).retired == 1);
+    check(backward.cpu.pc == base - 4);
+
+    auto no_target_fault = program({branch(1, 2)});
+    check(run(no_target_fault, {.instruction_limit = 1}).retired == 1);
+    auto target_fault = program({branch(0, 2)});
+    fault_is(run(target_fault), Cause::instruction_misaligned, base + 2);
+    check(target_fault.cpu.pc == base);
+
+    auto jal = program({jump(3, 0x100800)});
+    check(run(jal, {.instruction_limit = 1}).retired == 1);
+    check(jal.cpu.reg(3) == base + 4 && jal.cpu.pc == base - 0xff800);
+    auto jalr = program({imm(0x67, 0, 1, 1, 1)});
+    jalr.cpu.set_reg(1, base + 8);
+    check(run(jalr, {.instruction_limit = 1}).retired == 1);
+    check(jalr.cpu.reg(1) == base + 4 && jalr.cpu.pc == base + 8);
+
+    auto misjump = program({jump(3, 2)});
+    misjump.cpu.set_reg(3, 55);
+    fault_is(run(misjump), Cause::instruction_misaligned, base + 2);
+    check(misjump.cpu.reg(3) == 55 && misjump.cpu.pc == base);
+    auto bad_fetch = program({jump(3, 4)});
+    auto result = run(bad_fetch);
+    fault_is(result, Cause::instruction_access, base + 4);
+    check(result.retired == 1 && bad_fetch.cpu.reg(3) == base + 4);
+
+    auto odd_fetch = program({0x13});
+    odd_fetch.cpu.pc += 2;
+    fault_is(run(odd_fetch), Cause::instruction_misaligned, base + 2);
+    auto no_exec = Machine{};
+    check(no_exec.memory.map(0, 4, r));
+    fault_is(run(no_exec), Cause::instruction_access, 0);
+}
+
+void faults_and_limits() {
+    for (const auto bits : {0U, 0xffffffffU, 0x020081b3U, 0x0000100fU, 0x001000f3U,
+                            imm(0x1b, 1, 32), imm(0x13, 5, 0x200), imm(0x67, 1, 0),
+                            imm(0x03, 7, 0), reg(0x23, 4, 0), branch(2, 0)}) {
+        auto machine = program({bits});
+        const auto result = run(machine);
+        fault_is(result, Cause::illegal_instruction, bits);
+        check(result.retired == 0 && machine.cpu.pc == base);
+    }
+    auto fence = program({0x0ff0000f, 0x8330000f, 0xf331820f});
+    check(run(fence, {.instruction_limit = 3}).retired == 3);
+    auto breakpoint = program({0x00100073});
+    fault_is(run(breakpoint), Cause::breakpoint, base);
+    auto syscall = program({0x00000073});
+    syscall.cpu.set_reg(17, 999);
+    fault_is(run(syscall), Cause::unsupported_syscall, 999);
+    auto loop = program({imm(0x13, 0, 1, 3, 3), jump(0, 0x1ffffc)});
+    auto result = run(loop, {.instruction_limit = 0});
+    check(result.stop == Stop::instruction_limit && result.retired == 0 && loop.cpu.pc == base);
+    result = run(loop, {.instruction_limit = 17});
+    check(result.stop == Stop::instruction_limit && result.retired == 17 &&
+          loop.cpu.reg(3) == 9 && loop.cpu.pc == base + 4);
+
+    auto tracing = program({0x13, 0});
+    std::ostringstream trace;
+    result = run(tracing, {.trace = &trace});
+    check(trace.str() == "0 pc=0x10000 word=0x00000013 next=0x10004\n"
+                         "1 pc=0x10004 word=0x00000000 fault=illegal-instruction value=0x0\n");
+}
+
+std::vector<std::uint8_t> elf_fixture() {
+    std::vector<std::uint8_t> bytes(132);
+    bytes[0] = 0x7f;
+    bytes[1] = 'E';
+    bytes[2] = 'L';
+    bytes[3] = 'F';
+    bytes[4] = 2;
+    bytes[5] = 1;
+    bytes[6] = 1;
+    put(bytes, 16, 2, 2);
+    put(bytes, 18, 2, 243);
+    put(bytes, 20, 4, 1);
+    put(bytes, 24, 8, base);
+    put(bytes, 32, 8, 64);
+    put(bytes, 52, 2, 64);
+    put(bytes, 54, 2, 56);
+    put(bytes, 56, 2, 1);
+    put(bytes, 64, 4, 1);
+    put(bytes, 68, 4, 5);
+    put(bytes, 72, 8, 128);
+    put(bytes, 80, 8, base);
+    put(bytes, 96, 8, 4);
+    put(bytes, 104, 8, 8);
+    put(bytes, 112, 8, 4);
+    put(bytes, 128, 4, 0x13);
+    return bytes;
+}
+
+void executable_validation() {
+    const auto valid = elf_fixture();
+    auto image = load_elf(valid);
+    auto* machine = std::get_if<Machine>(&image);
+    check(machine && machine->cpu.pc == base && machine->cpu.reg(2) == stack_top);
+    std::array<std::uint8_t, 4> bss{1, 1, 1, 1};
+    check(machine->memory.read(base + 4, bss) && little_endian(bss) == 0);
+    check(!machine->memory.write(base, bss) && !machine->memory.fetch(stack_top - 4, bss));
+    for (std::size_t size = 0; size < valid.size(); ++size) {
+        check(std::holds_alternative<LoadError>(load_elf(std::span(valid).first(size))));
+    }
+    struct Patch { std::size_t offset; unsigned width; std::uint64_t value; };
+    constexpr std::array corrupt{
+        Patch{0, 1, 0}, Patch{4, 1, 1}, Patch{5, 1, 2}, Patch{6, 1, 0},
+        Patch{7, 1, 1}, Patch{8, 1, 1}, Patch{16, 2, 3}, Patch{18, 2, 62},
+        Patch{20, 4, 0}, Patch{24, 8, base + 2}, Patch{24, 8, base + 4},
+        Patch{32, 8, ones}, Patch{48, 4, 1}, Patch{52, 2, 0}, Patch{54, 2, 0},
+        Patch{56, 2, 0}, Patch{56, 2, 129}, Patch{64, 4, 2}, Patch{64, 4, 3},
+        Patch{64, 4, 7}, Patch{68, 4, 7}, Patch{68, 4, 4}, Patch{68, 4, 13},
+        Patch{72, 8, ones}, Patch{80, 8, ones - 3}, Patch{96, 8, 9},
+        Patch{104, 8, 3}, Patch{104, 8, Memory::default_capacity + 1},
+        Patch{112, 8, 3}, Patch{112, 8, 4096},
+    };
+    for (const auto& patch : corrupt) {
+        auto bytes = valid;
+        put(bytes, patch.offset, patch.width, patch.value);
+        check(std::holds_alternative<LoadError>(load_elf(bytes)));
+    }
+    auto overlap = valid;
+    overlap.resize(192);
+    std::ranges::copy(std::span(valid).subspan(64, 56), overlap.begin() + 120);
+    put(overlap, 56, 2, 2);
+    check(std::holds_alternative<LoadError>(load_elf(overlap)));
+    auto stack_collision = valid;
+    put(stack_collision, 24, 8, stack_top - 4);
+    put(stack_collision, 80, 8, stack_top - 4);
+    check(std::holds_alternative<LoadError>(load_elf(stack_collision)));
+}
+
+void properties() {
+    std::mt19937_64 random(0x0058454e41524348ULL);
+    const auto valid = elf_fixture();
+    for (unsigned i = 0; i < 50'000; ++i) {
+        const auto word = static_cast<std::uint32_t>(random());
+        const auto operation = rv64::decode(word);
+        if ((word & 3U) != 3U || (word & 0x1fU) == 0x1fU) check(!operation);
+        if (operation && (word & 0x7fU) == 0x13 && ((word >> 12) & 7) == 0) {
+            const auto lhs = random();
+            const auto encoded = static_cast<int>(word >> 20);
+            const auto immediate = encoded >= 2048 ? encoded - 4096 : encoded;
+            const auto result = lhs + static_cast<std::uint64_t>(immediate);
+            const auto rd = (word >> 7) & 31U;
+            const auto rs = (word >> 15) & 31U;
+            auto machine = program({word});
+            if (rs) machine.cpu.set_reg(static_cast<std::uint8_t>(rs), lhs);
+            check(run(machine, {.instruction_limit = 1}).retired == 1);
+            const auto expected = rs ? result : static_cast<std::uint64_t>(immediate);
+            check(machine.cpu.reg(static_cast<std::uint8_t>(rd)) == (rd ? expected : 0));
+        }
+    }
+    for (unsigned i = 0; i < 5'000; ++i) {
+        auto bytes = valid;
+        // Bound mapped bytes during mutations while retaining arbitrary header/ELF behavior.
+        const auto offset = static_cast<std::size_t>(random() % bytes.size());
+        if (offset >= 104 && offset < 112) bytes[offset] = 0;
+        else bytes[offset] = static_cast<std::uint8_t>(random());
+        bytes.resize(static_cast<std::size_t>(random() % (valid.size() + 1)));
+        auto image = load_elf(bytes);
+        if (auto* loaded = std::get_if<Machine>(&image)) {
+            std::array<std::uint8_t, 4> code{};
+            check(loaded->cpu.pc % 4 == 0 && loaded->memory.fetch(loaded->cpu.pc, code));
+        }
+    }
+}
+
+}
+
+int main() {
+    arithmetic();
+    memory();
+    control_flow();
+    faults_and_limits();
+    executable_validation();
+    properties();
+    std::cout << checks << " assertions passed, including 50,000 decoder and 5,000 ELF mutation inputs\n";
+}

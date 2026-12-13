@@ -1,0 +1,41 @@
+#pragma once
+
+#include <cstddef>
+#include <cstdint>
+#include <map>
+#include <span>
+#include <vector>
+
+namespace xenarch {
+
+enum class Access : unsigned { read = 1, write = 2, execute = 4 };
+
+/// Disjoint, zero-filled regions. Multi-region accesses require permission over
+/// the entire range. Failed reads and writes leave the destination untouched.
+class Memory {
+public:
+    static constexpr std::size_t default_capacity = 64U * 1024U * 1024U;
+
+    Memory() = default;
+    explicit Memory(std::size_t capacity) : capacity_(capacity) {}
+
+    bool map(std::uint64_t base, std::uint64_t size, unsigned permissions,
+             std::span<const std::uint8_t> initial = {});
+    bool allows(std::uint64_t address, std::size_t size, Access access) const;
+    bool read(std::uint64_t address, std::span<std::uint8_t> destination) const;
+    bool write(std::uint64_t address, std::span<const std::uint8_t> source);
+    bool fetch(std::uint64_t address, std::span<std::uint8_t> destination) const;
+
+private:
+    struct Region {
+        std::vector<std::uint8_t> bytes;
+        unsigned permissions;
+    };
+    std::map<std::uint64_t, Region> regions_;
+    std::size_t capacity_{default_capacity};
+    std::size_t used_{};
+    bool copy_out(std::uint64_t address, std::span<std::uint8_t> destination,
+                  Access access) const;
+};
+
+}

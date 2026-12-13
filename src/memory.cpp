@@ -1,0 +1,96 @@
+#include "xenarch/memory.hpp"
+
+#include <algorithm>
+#include <iterator>
+#include <limits>
+
+namespace xenarch {
+
+bool Memory::map(std::uint64_t base, std::uint64_t size, unsigned permissions,
+                 std::span<const std::uint8_t> initial) {
+    if (size == 0 || size > capacity_ - used_ || initial.size() > size ||
+        size > std::numeric_limits<std::uint64_t>::max() - base ||
+        permissions > 7 || (permissions & 6U) == 6U) {
+        return false;
+    }
+    const auto next = regions_.lower_bound(base);
+    if (next != regions_.end() && size > next->first - base) {
+        return false;
+    }
+    if (next != regions_.begin()) {
+        const auto prior = std::prev(next);
+        if (base - prior->first < prior->second.bytes.size()) {
+            return false;
+        }
+    }
+    Region region{std::vector<std::uint8_t>(static_cast<std::size_t>(size)), permissions};
+    std::ranges::copy(initial, region.bytes.begin());
+    regions_.emplace_hint(next, base, std::move(region));
+    used_ += static_cast<std::size_t>(size);
+    return true;
+}
+
+bool Memory::allows(std::uint64_t address, std::size_t size, Access access) const {
+    if (size > std::numeric_limits<std::uint64_t>::max() - address) {
+        return false;
+    }
+    while (size != 0) {
+        auto region = regions_.upper_bound(address);
+        if (region == regions_.begin()) {
+            return false;
+        }
+        --region;
+        const auto offset = address - region->first;
+        if (offset >= region->second.bytes.size() ||
+            (region->second.permissions & static_cast<unsigned>(access)) == 0) {
+            return false;
+        }
+        const auto chunk = std::min(size, region->second.bytes.size() - offset);
+        size -= chunk;
+        address += chunk;
+    }
+    return true;
+}
+
+bool Memory::copy_out(std::uint64_t address, std::span<std::uint8_t> destination,
+                      Access access) const {
+    if (!allows(address, destination.size(), access)) {
+        return false;
+    }
+    while (!destination.empty()) {
+        const auto region = std::prev(regions_.upper_bound(address));
+        const std::span<const std::uint8_t> bytes(region->second.bytes);
+        const auto remaining = bytes.subspan(address - region->first);
+        const auto chunk = std::min(destination.size(), remaining.size());
+        std::ranges::copy(remaining.first(chunk), destination.begin());
+        destination = destination.subspan(chunk);
+        address += chunk;
+    }
+    return true;
+}
+
+bool Memory::read(std::uint64_t address, std::span<std::uint8_t> destination) const {
+    return copy_out(address, destination, Access::read);
+}
+
+bool Memory::fetch(std::uint64_t address, std::span<std::uint8_t> destination) const {
+    return copy_out(address, destination, Access::execute);
+}
+
+bool Memory::write(std::uint64_t address, std::span<const std::uint8_t> source) {
+    if (!allows(address, source.size(), Access::write)) {
+        return false;
+    }
+    while (!source.empty()) {
+        auto region = std::prev(regions_.upper_bound(address));
+        const std::span<std::uint8_t> bytes(region->second.bytes);
+        const auto remaining = bytes.subspan(address - region->first);
+        const auto chunk = std::min(source.size(), remaining.size());
+        std::ranges::copy(source.first(chunk), remaining.begin());
+        source = source.subspan(chunk);
+        address += chunk;
+    }
+    return true;
+}
+
+}
