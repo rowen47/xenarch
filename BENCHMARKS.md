@@ -270,3 +270,46 @@ of 39.37–40.38 ms and 36.82–40.20 ms. RV64 kernel medians were 7% slower
 with ranges of 5.16–5.60 ms and 4.98–5.12 ms. This run does not isolate the
 cause. The two-way process cache improvement remains visible in lexical
 sort. The lexical timings do not measure the new floating-point fallback.
+
+## Advanced applications and native dispatch
+
+Matched `-O2 -g` builds ran the same guest executables on pinned CPU 8.
+Five interleaved samples after warm-up checked output and guest retirement
+counts. Times are end-to-end milliseconds including process startup, ELF
+loading and translation. The numeric Lua and SQLite inputs are the same
+controlled compatibility fixtures. The QEMU 8.2.2 binaries were pinned
+and checksum-verified. Raw samples are in
+`build/multiarch-workloads/advanced-sprint-final-performance.json`.
+
+| Workload | Guest | Interpreter | Blocks | Native | Native at `d8a89f5` | QEMU |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| Graph | RV64 | 770.89 | 182.10 | 33.68 | 39.10 | 10.28 |
+| Graph | AArch64 | 749.84 | 192.73 | 33.37 | 33.89 | 12.94 |
+| Combined kernels | RV64 | 69.56 | 17.90 | 4.89 | 5.16 | 3.41 |
+| Combined kernels | AArch64 | 61.16 | 18.04 | 6.79 | 6.76 | 4.08 |
+| Lua numeric | RV64 | 31.19 | 25.04 | 83.94 | — | 23.03 |
+| Lua numeric | AArch64 | 26.91 | 20.98 | 68.17 | — | 25.66 |
+| SQLite in memory | RV64 | 28.55 | 24.98 | 166.17 | — | 41.96 |
+| SQLite in memory | AArch64 | 24.53 | 21.75 | 145.39 | — | 47.73 |
+
+The RV64 graph native medians at `62022b0` and v0.1 were 34.90 and
+45.13 ms. The final build ranged from 32.87–40.18 ms versus 38.27–40.04 ms
+at `d8a89f5`. An isolated build of `3a42b4c` with only the dispatch change
+measured 32.91 ms versus 39.05 ms before it. The raw trial samples are in
+`build/multiarch-workloads/advanced-sprint-performance.json`.
+
+Hardware profiling was unavailable under the host's `perf_event_paranoid=4`
+policy. Separate instrumented builds of `62022b0`, `d8a89f5` and `3a42b4c`
+each counted 6,184,791 graph dispatches, 31 translations, no replacements,
+50,071 block entries into the portable path and zero memory guard misses.
+The `gprof` samples attributed 91–94% of sampled host text time to the
+dispatch function with native entry inlined. The samples omit generated
+machine code and do not resolve the cost of individual register transfers.
+The measured change carries reservation state across consecutive native
+exits and refreshes it after checked execution or an observer callback.
+
+Lua and SQLite were faster through portable blocks on these small cases.
+For example, an instrumented Lua run at `3a42b4c` translated 12,801 RV64
+and 10,918 AArch64 blocks. The final application runs counted roughly
+6,000–10,400 native guard exits per workload. Translation and guard costs
+in these processes merit separate investigation.

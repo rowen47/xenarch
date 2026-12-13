@@ -102,15 +102,17 @@ RunResult run_cached(Machine& machine, const RunOptions& options, std::size_t na
     BlockCache<allow_promotion> cache;
     const auto& guest = frontend(machine.profile);
     const unsigned cache_shift = guest.instruction_alignment == 2 ? 1U : 2U;
+    bool native_ready = !machine.memory.has_reservation();
     while (result.retired < options.instruction_limit) {
         const auto key = machine.cpu.pc;
         auto& block = cache.entry(key, cache_shift);
         if (block.size == 0 || block.start != key) translate(block, machine, guest, native_limit);
         std::size_t i{};
-        // Generated stores do not participate in the portable exclusive
-        // monitor. Keep a live reservation on checked execution.
+        // Only checked execution can establish a reservation. A generated
+        // prefix is entered with none, so a complete prefix leaves native
+        // execution eligible without reloading the monitor on the hot path.
         if (block.native.instructions != 0 && block.native.instructions <= options.instruction_limit - result.retired &&
-            !machine.memory.has_reservation()) {
+            native_ready) {
             i = block.native.execute(machine.cpu);
             const bool guard_miss = i < block.native.instructions;
             result.retired += i;
@@ -122,6 +124,7 @@ RunResult run_cached(Machine& machine, const RunOptions& options, std::size_t na
             if (options.observe_native) {
                 options.observe_native(machine, {key, result.retired, result.native_retired,
                                                  result.native_memory_retired, guard_miss});
+                native_ready = !machine.memory.has_reservation();
             }
         }
         if (i < block.size) {
@@ -132,6 +135,7 @@ RunResult run_cached(Machine& machine, const RunOptions& options, std::size_t na
             // A mapping syscall ends its block. Discard old backing pointers
             // before the next block can enter generated code.
             if (generation != machine.memory.mapping_generation()) cache.clear();
+            native_ready = !machine.memory.has_reservation();
         }
     }
     return result;

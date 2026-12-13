@@ -304,3 +304,13 @@
   corresponding byte-reversal and signed/unsigned scalar conversions.
   Optimized and ASan/UBSan probes passed, with 84 AArch64 lockstep cases.
   The in-memory probe required no new syscalls.
+
+## Advanced applications · native dispatch
+
+- Matched graph profiles found identical translation and guard counts
+  across checkpoints. The native hot loop now carries the reservation
+  state across generated blocks and refreshes it in checked execution.
+- The pinned-CPU RV64 graph median fell from 39.10 to 33.68 ms against
+  `d8a89f5`. The new reservation-entry regression, application probes,
+  ASan/UBSan and pinned QEMU suites passed. Lua and SQLite are still
+  faster under portable blocks on the measured inputs.

@@ -671,6 +671,17 @@ void reservation_boundaries() {
     fault_is(fault, Cause::store_access, data);
     check(fault.retired == 1 && denied.cpu.pc == base + 4 && denied.cpu.reg(6) == 123);
     check(!rv64::decode(reg(0x2f, 2, 8, 5, 1, 7))); // LR requires rs2=x0.
+
+    // A caller may enter run() with a reservation from an earlier step.
+    // The first store has a valid native window but must clear the monitor.
+    auto resumed = program({reg(0x23, 2, 0, 0, 1, 7), sc});
+    check(resumed.memory.map(data, 8, r | w));
+    resumed.memory.reserve(data, 4);
+    resumed.cpu.set_reg(1, data);
+    resumed.cpu.set_reg(7, 101);
+    const auto resumed_result = run_selected(resumed, {.instruction_limit = 2});
+    check(resumed_result.retired == 2 && resumed_result.native_memory_retired == 0 &&
+          resumed.cpu.reg(6) == 1 && guest_word(resumed.memory, data) == 101 && !resumed.memory.has_reservation());
 }
 
 void native_mapping_change() {
