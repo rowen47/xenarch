@@ -148,3 +148,12 @@ passed both dual-architecture C workloads against pinned QEMU.
   status in both input scenarios, and Xenarch rejected an unstaged host
   file. Both the core and static app suites passed under ASan/UBSan.
   Local leak detection was disabled due to the sandbox.
+
+## Static TLS
+
+The loader tests accept a mapped template with an unbacked zero-fill tail
+and reject malformed sizes, alignment and file mappings. The cross-built
+musl fixture tests initialized data, a 64-byte-aligned zero-filled array,
+mutation, and exit on RV64 and AArch64. Its TLS allocation uses anonymous
+`mmap`. Both fixtures matched pinned QEMU and all three Xenarch backends
+via `make static-app`.

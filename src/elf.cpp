@@ -14,6 +14,9 @@ namespace {
 constexpr std::size_t elf_header_size = 64;
 constexpr std::size_t program_header_size = 56;
 constexpr unsigned max_program_headers = 128;
+constexpr std::uint64_t max_static_tls = 1024U * 1024U;
+
+struct FileMapping { std::uint64_t offset, address, size; };
 
 bool contains(std::uint64_t length, std::uint64_t offset, std::uint64_t size) {
     return offset <= length && size <= length - offset;
@@ -134,6 +137,9 @@ Image load(std::span<const std::uint8_t> file, ProcessConfig* process) {
     if (entry % alignment != 0) return LoadError{"misaligned entry point"};
     bool entry_backed = false;
     std::optional<std::uint64_t> program_headers;
+    std::optional<std::uint64_t> declared_program_headers;
+    std::optional<FileMapping> tls;
+    std::vector<FileMapping> readable_loads;
     std::uint64_t image_end{};
     for (std::size_t index = 0; index < phnum; ++index) {
         const auto header = file.subspan(phoff + index * program_header_size, program_header_size);
@@ -145,6 +151,17 @@ Image load(std::span<const std::uint8_t> file, ProcessConfig* process) {
         const auto memsz = field(header, 40, 8);
         const auto align = field(header, 48, 8);
         if (type == PT_NULL) continue;
+        if (process && type == PT_TLS) {
+            if (tls || filesz > memsz || memsz > max_static_tls || !contains(file.size(), offset, filesz) ||
+                !std::has_single_bit(align) || align > guest_page_size ||
+                address >= stack_top - stack_size || memsz > stack_top - stack_size - address) {
+                return LoadError{"invalid or unsupported static TLS template"};
+            }
+            // The guest C runtime uses this template to initialize its TCB
+            // and thread pointer. The zero-filled tail need not be in PT_LOAD.
+            tls = FileMapping{offset, address, filesz};
+            continue;
+        }
         if (type == PT_GNU_STACK) {
             if ((flags & PF_X) != 0) return LoadError{"executable stack is unsupported"};
             continue;
@@ -154,6 +171,7 @@ Image load(std::span<const std::uint8_t> file, ProcessConfig* process) {
             if (!contains(file.size(), offset, filesz)) {
                 return LoadError{"metadata program header exceeds file"};
             }
+            if (type == PT_PHDR) declared_program_headers = address;
             continue;
         }
         if (type != PT_LOAD) return LoadError{"unsupported program header type"};
@@ -172,9 +190,11 @@ Image load(std::span<const std::uint8_t> file, ProcessConfig* process) {
             return LoadError{"load segment overlaps another mapping or exceeds the memory cap"};
         }
         image_end = std::max(image_end, address + memsz);
-        if (process && (flags & PF_R) != 0 && phoff >= offset &&
-            contains(filesz, phoff - offset, phnum * program_header_size)) {
-            program_headers = address + (phoff - offset);
+        if (process && (flags & PF_R) != 0) {
+            readable_loads.push_back({offset, address, filesz});
+            if (phoff >= offset && contains(filesz, phoff - offset, phnum * program_header_size)) {
+                program_headers = address + (phoff - offset);
+            }
         }
         if ((flags & PF_X) != 0 && entry >= address && contains(filesz, entry - address, alignment)) {
             const auto instruction_offset = entry - address;
@@ -191,6 +211,14 @@ Image load(std::span<const std::uint8_t> file, ProcessConfig* process) {
     if (process) {
         if (!program_headers || image_end > stack_top - stack_size - guest_page_size) {
             return LoadError{"Linux process requires mapped ELF headers and an image below the stack"};
+        }
+        if (tls && ((declared_program_headers && declared_program_headers != program_headers) ||
+                    (tls->size != 0 && std::ranges::none_of(readable_loads, [&](const FileMapping& mapping) {
+                        return tls->offset >= mapping.offset &&
+                               contains(mapping.size, tls->offset - mapping.offset, tls->size) &&
+                               tls->address == mapping.address + (tls->offset - mapping.offset);
+                    })))) {
+            return LoadError{"static TLS template is outside its readable file mapping"};
         }
         if (!valid_files(process->files) || !initialize_stack(machine, *process, *program_headers, phnum)) {
             return LoadError{"Linux process arguments, environment or input files exceed the supported profile"};

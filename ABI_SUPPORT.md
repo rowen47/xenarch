@@ -20,6 +20,11 @@ table, entry, 4 KiB page size, synthetic UID/GID 1000, zero hardware feature
 bits and a public deterministic 16-byte `AT_RANDOM` payload. The latter is
 for reproducible startup and carries no entropy guarantee. ELF GNU_RELRO
 metadata is accepted with the segment's original permissions.
+One static `PT_TLS` template is supported, with a maximum of 1 MiB and a
+power-of-two alignment up to 4 KiB. The loader validates the initialized
+bytes against the file-backed readable mapping. The guest C runtime builds
+the initial thread's TLS and zero-fills its uninitialized data. The runtime
+sets RV64 `tp` or AArch64 `TPIDR_EL0`.
 
 | Additional call | Policy |
 | --- | --- |
@@ -31,7 +36,7 @@ metadata is accepted with the segment's original permissions.
 
 Up to 16 immutable named inputs can be preloaded, with 1 MiB total. Names
 are opaque and the guest cannot resolve them through the host filesystem.
-Unlisted syscall numbers still fault explicitly. Static TLS segments,
-dynamic linking, threads, signals, file metadata APIs and general libc
+Unlisted syscall numbers still fault explicitly.
+Dynamic linking, threads, signals, file metadata APIs and general libc
 compatibility are outside this profile. The verified program is sbase
 `cat` using musl startup and a small diagnostic adapter. [Reproduce the application demo](docs/STATIC_APP.md)

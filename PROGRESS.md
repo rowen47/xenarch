@@ -160,3 +160,12 @@
 - The workspace occupied about 983 MiB. A full libc application with stock
   diagnostics, static TLS segments or general file APIs is still outside
   the demonstrated profile.
+
+## v0.2 static TLS startup
+
+- The bounded Linux process checkpoint `62022b0` passed hosted CI.
+- Both musl fixtures initially failed at the loader's `PT_TLS` rejection.
+  The process loader now validates the TLS template and lets guest musl
+  initialize the thread pointer and zero-filled tail.
+- Malformed template regressions and both cross-built TLS fixtures passed.
+  The next tests use the stock sbase diagnostics and allocation paths.

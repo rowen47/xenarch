@@ -457,6 +457,41 @@ void process_startup() {
     check(std::holds_alternative<LoadError>(load_elf(file, invalid)));
 }
 
+void static_tls_headers() {
+    auto file = elf_fixture();
+    file.resize(264);
+    put(file, 24, 8, base + 224);
+    put(file, 56, 2, 2);
+    put(file, 72, 8, 0);
+    put(file, 96, 8, file.size());
+    put(file, 104, 8, file.size());
+    put(file, 224, 4, 0x13);
+    constexpr std::size_t tls = 120;
+    put(file, tls, 4, PT_TLS);
+    put(file, tls + 8, 8, 256);
+    put(file, tls + 16, 8, base + 256);
+    put(file, tls + 32, 8, 8);
+    put(file, tls + 40, 8, 4096);
+    put(file, tls + 48, 8, 64);
+    const ProcessConfig config{{"fixture"}, {}, {}};
+    check(std::holds_alternative<Machine>(load_elf(file, config)));
+    check(std::holds_alternative<LoadError>(load_elf(file)));
+    const auto reject = [&](std::size_t field, std::uint64_t value) {
+        auto corrupted = file;
+        put(corrupted, tls + field, 8, value);
+        check(std::holds_alternative<LoadError>(load_elf(corrupted, config)));
+    };
+    reject(8, 257);          // File template truncated.
+    reject(16, base + 248);  // Readable mapping, but the wrong file bytes.
+    reject(40, 4);
+    reject(40, 2U * 1024U * 1024U);
+    reject(48, 0);
+    reject(48, 24);
+    reject(48, 8192);
+    put(file, tls + 32, 8, 0);
+    check(std::holds_alternative<Machine>(load_elf(file, config)));
+}
+
 void process_syscalls(GuestProfile profile, std::uint32_t instruction) {
     auto machine = program({instruction});
     machine.profile = profile;
@@ -679,6 +714,7 @@ int main(int argc, char** argv) {
     faults_and_limits();
     executable_validation();
     process_startup();
+    static_tls_headers();
     process_syscalls(GuestProfile::rv64im, 0x73);
     process_syscalls(GuestProfile::aarch64, 0xd4000001);
     native_mapping_change();

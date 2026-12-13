@@ -24,7 +24,7 @@ def sources(archives, directory):
     return directory / "musl-1.2.5", directory / "sbase-0.1"
 
 
-def build_cat(directory, musl, sbase, arch, compiler_dir, binutils_dir, flags):
+def build_runtime(directory, musl, arch, compiler_dir, binutils_dir, flags):
     directory.mkdir(parents=True, exist_ok=True)
     prefix = f"{arch}-linux-gnu"
     gcc = compiler_dir / f"bin/{prefix}-gcc-13"
@@ -44,26 +44,30 @@ def build_cat(directory, musl, sbase, arch, compiler_dir, binutils_dir, flags):
          f"RANLIB={ranlib}", "CFLAGS=" + " ".join(["-O2", "-fno-tree-vectorize", *flags])], "libc.log")
     run(["make", "-j4", "lib/libc.a", "obj/crt/crt1.o", "obj/crt/crti.o", "obj/crt/crtn.o"], "libc.log")
 
-    inputs = [sbase / path for path in ("cat.c", "libutil/concat.c", "libutil/writeall.c")]
-    inputs.append(ROOT / "tests/c_guest/cat-diagnostics.c")
-    scalar = []
-    if arch == "aarch64":
-        # Use musl's own C implementations in place of its SIMD assembly.
-        inputs.extend(musl / "src/string" / name for name in ("memcpy.c", "memset.c"))
-        scalar = ["-mgeneral-regs-only"]
-    objects = []
-    for source in inputs:
-        obj = "app-" + source.with_suffix(".o").name
-        run([gcc, cross_bin, "-O2", "-ffreestanding", "-fno-pie", "-fno-stack-protector",
-             "-fno-tree-loop-distribute-patterns", "-fno-tree-vectorize", *scalar, *flags, "-nostdinc",
-             "-isystem", musl / f"arch/{arch}", "-isystem", musl / "arch/generic",
-             "-isystem", "obj/include", "-isystem", musl / "include",
-             "-D_DEFAULT_SOURCE", "-c", "-o", obj, source], "cat.log")
-        objects.append(obj)
-    fixture = directory / "cat.elf"
-    run([binutils_dir / f"bin/{prefix}-ld", "--gc-sections", "-static", "-o", fixture,
-         "obj/crt/crt1.o", "obj/crt/crti.o", *objects, "lib/libc.a", "obj/crt/crtn.o"], "cat.log")
-    return fixture
+    def build(name, inputs, compiler_runtime=None, scalar_memory=True):
+        scalar = []
+        inputs = list(inputs)
+        if arch == "aarch64" and scalar_memory:
+            # Use musl's own C implementations in place of its SIMD assembly.
+            inputs.extend(musl / "src/string" / file for file in ("memcpy.c", "memset.c"))
+            scalar = ["-mgeneral-regs-only"]
+        objects = []
+        for source in inputs:
+            obj = name + "-" + source.with_suffix(".o").name
+            run([gcc, cross_bin, "-O2", "-ffreestanding", "-fno-pie", "-fno-stack-protector",
+                 "-fno-tree-loop-distribute-patterns", "-fno-tree-vectorize", *scalar, *flags, "-nostdinc",
+                 "-isystem", musl / f"arch/{arch}", "-isystem", musl / "arch/generic",
+                 "-isystem", "obj/include", "-isystem", musl / "include",
+                 "-D_DEFAULT_SOURCE", "-c", "-o", obj, source], name + ".log")
+            objects.append(obj)
+        fixture = directory / (name + ".elf")
+        libs = [] if compiler_runtime is None else [compiler_runtime]
+        run([binutils_dir / f"bin/{prefix}-ld", "--gc-sections", "-static", "-o", fixture,
+             "obj/crt/crt1.o", "obj/crt/crti.o", *objects, "--start-group", "lib/libc.a", *libs,
+             "--end-group", "obj/crt/crtn.o"], name + ".log")
+        return fixture
+
+    return build
 
 
 def verify(executable, qemu, cpu, fixture):
@@ -107,10 +111,20 @@ def main(executable, rv_qemu, arm_qemu, archives, directory):
         ("aarch64", AARCH64_CPU, arm_qemu, "arm", "arm",
          ["-march=armv8-a", "-mstrict-align", "-mno-outline-atomics"]),
     ):
-        fixture = build_cat(directory / arch, musl, sbase, arch, tools / compiler / "usr",
-                            tools / binutils / "usr", flags)
+        build = build_runtime(directory / arch, musl, arch, tools / compiler / "usr",
+                              tools / binutils / "usr", flags)
+        cat = [sbase / path for path in ("cat.c", "libutil/concat.c", "libutil/writeall.c")]
+        fixture = build("cat", [*cat, ROOT / "tests/c_guest/cat-diagnostics.c"])
         verify(executable, qemu, cpu, fixture)
         print(f"{arch}: sbase cat matched both oracles and rejected unstaged host input")
+        tls = build("tls", [ROOT / "tests/c_guest/static-tls.c"])
+        commands = [[qemu, "-cpu", cpu, tls]]
+        commands.extend([executable, "--backend", backend, "--linux", tls]
+                        for backend in ("interpreter", "blocks", "native"))
+        for command in commands:
+            result = subprocess.run(command, capture_output=True, timeout=10, env={"LC_ALL": "C"})
+            assert (result.returncode, result.stdout, result.stderr) == (0, b"static TLS ok\n", b""), result
+        print(f"{arch}: static TLS startup matched QEMU")
 
 
 if __name__ == "__main__":
