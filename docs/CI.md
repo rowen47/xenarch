@@ -1,0 +1,13 @@
+# Linux continuous integration
+
+[Linux verification](../.github/workflows/linux.yml) runs on branch pushes, pull requests, and manual dispatch. It uses GitHub-hosted Ubuntu 24.04, GCC 13 and Python 3.12. Hosted image updates can change toolchain patch versions. Checkout is pinned by commit, uses the built-in read-only repository token, and leaves no persistent Git credentials in the checkout.
+
+| Job | Coverage |
+| --- | --- |
+| Regression | `make test` builds and exercises the interpreter, portable blocks and native backend. It uses the built-in instruction, ELF, CLI and Python arithmetic fixtures. |
+| Sanitizers | `make sanitize` repeats the regression suite under AddressSanitizer and UndefinedBehaviorSanitizer. Leak detection stays enabled on the hosted runner. |
+| QEMU lockstep | The runner extracts Ubuntu QEMU user-mode `1:8.2.2+ds-0ubuntu1.20` from a dated public Ubuntu snapshot, checks the package SHA-256, and then checks the executable SHA-256 through the existing harness. It compares interpreter and native instruction state and multi-instruction native exits over a private Unix-domain socket. A missing reference or a checksum mismatch fails this job. |
+
+Optional LLVM MC decoding, RV64 assembler/linker fixtures, and the process-level QEMU comparisons in `make test` run only when the corresponding tools are present. Those optional paths report skips. The dedicated QEMU job supplies required independent state comparisons.
+
+The upstream architectural signatures, cross-compiled C guests, and release benchmarks require the optional [local release toolchain and reference inputs](../RELEASE.md#optional-local-tools). They stay outside the default workflow. All CI guest inputs are controlled fixtures. CI uses workspace-local dependencies and requires no developer-supplied credentials.

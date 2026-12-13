@@ -33,6 +33,7 @@ See the [test report](TEST_REPORT.md) for coverage and exclusions.
 - [Architecture and contracts](ARCHITECTURE.md)
 - [ISA and syscall support](ISA_SUPPORT.md)
 - [Threat model](SECURITY.md) and [known limitations](KNOWN_LIMITATIONS.md)
+- [Continuous integration](docs/CI.md)
 - [Requirements](REQUIREMENTS.md), [test report](TEST_REPORT.md), and [benchmarks](BENCHMARKS.md)
 - [Prior art](PRIOR_ART.md), [roadmap](ROADMAP.md), and [progress](PROGRESS.md)
 

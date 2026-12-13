@@ -5,3 +5,51 @@
 - Preserve checked guest memory, precise faults, and deterministic execution under fixed inputs.
 - At meaningful milestones run relevant tests, update PROGRESS.md, and create a local Git checkpoint when permitted.
 - Document observed results separately from planned work. Keep generated artifacts in an ignored build directory.
+
+## Environment and publication boundaries
+
+- Keep all project-related writes inside Xenarch. Do not use sudo, install system-wide packages, change shell configuration or system services, alter partitions or networking, or modify existing robotics, ROS, CUDA, Conda, or other projects.
+- Use approved network access only. Keep tools and downloaded reference packages workspace-local, keep generated artifacts ignored, and keep initial additional storage below 3 GiB. Do not download large VM or container images.
+- Use Xenarch for controlled or explicitly trusted guests. Do not substitute unrestricted host execution for guest emulation, add bypass or piracy functionality, or claim general Linux compatibility, production readiness, or secure isolation without evidence.
+- External uploads are prohibited except for approved pushes of Xenarch source and its tracked build, test, and documentation files to the designated private Xenarch GitHub `origin`. Do not delegate to additional agents without approval.
+
+## Git development
+
+- Keep the history meaningful and recoverable. Use `develop` as the integration branch and create a separate feature branch for major work. Treat the existing `master` and any future `main` as stable branches.
+- Commit each coherent, tested milestone. Separate unrelated architecture changes, features, fixes, tests, and documentation when practical. Update the relevant documentation alongside implementation changes.
+- Never stage unrelated user modifications. Review the staged diff, run the relevant tests, and run both `git diff --check` and `git diff --cached --check` before committing.
+- Record actual results, remaining limitations, and any failed or skipped tests. A skip or failure is never a pass. Avoid artificial commits or splits made solely to inflate contribution counts.
+
+## Commit conventions
+
+Use Conventional Commits with a meaningful scope. For substantial architecture
+changes, include a body explaining the reason, implementation, and verification.
+
+```text
+feat(aarch64): implement integer instruction decoder
+feat(ir): introduce typed architecture-independent operations
+fix(memory): preserve precise guest state on guard failure
+perf(jit): optimize native register allocation
+test(lockstep): expand architectural state comparisons
+refactor(core): separate guest architecture interfaces
+docs(architecture): document frontend extension contracts
+ci(build): add automated Linux regression checks
+```
+
+## GitHub development
+
+- Push tested milestone commits to the designated development branch at private Xenarch `origin` with approval. Request execution-environment approval when required. Verify the destination before pushing.
+- Use fast-forward pushes only. Never force-push or rewrite published history. Ask before deleting remote branches or release tags. Preserve stable releases and their tags.
+- Keep credentials, personal files, downloaded toolchains, and unnecessary generated binaries out of Git and out of pushes. Never change repository visibility or access permissions.
+- Keep ordinary feature pushes off `main` and `master`. Explicit approval is required to merge a major development branch into the stable branch or create a published GitHub release.
+
+## Continuous integration
+
+- Keep a minimal GitHub Actions Linux build and regression workflow. Run sanitizer and independent reference checks where practical.
+- Pin external actions and reference inputs. Use runner-provided or automatically provisioned tools. CI must not require paid AI services, private credentials, or tools installed manually by a developer.
+- Document CI coverage and local-only checks in [the CI guide](docs/CI.md). Report a missing or skipped check accurately.
+
+## Milestone reporting
+
+Report the branch and commit hash, implemented functionality, tests performed
+and their outcomes, known limitations, push status, and CI status when available.

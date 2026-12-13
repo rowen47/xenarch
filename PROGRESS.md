@@ -68,3 +68,10 @@
 - Inspected every tracked path and every existing Git object before publication. Credential patterns and opaque-token checks found no suspected secrets. Workspace paths, downloaded tools, binaries and generated caches were absent from tracked history. Commit headers used the synthetic project identity.
 - Extended the ignore rules for local credentials, workspace settings, and stray generated outputs. Clarified upstream test attribution and the scope of the architectural signature results. The local toolchains, testcase sources, checksums and experimental release tag were retained.
 - The standard regression rerun passed 72 CLI fixture runs, the core suites, and ten QEMU process comparisons. No publication actions were taken.
+
+## Development policy and Linux CI
+
+- Established `develop` as the integration branch and recorded the permanent Git, GitHub, approval, and milestone reporting policy. The existing stable branch and experimental release tag are preserved.
+- Added GitHub-hosted Linux regression, sanitizer, and checksum-pinned QEMU lockstep jobs. The workflow YAML parsed and each shell step passed syntax checks.
+- The local GCC 13 and Python 3.12 regression and ASan/UBSan runs passed 69 CLI cases each. The optional GNU assembler/linker and process-level QEMU integration checks were skipped in those runs. Local LeakSanitizer was disabled because of the sandbox.
+- The CI reference binary passed both 76-fixture instruction runs and the 41-run native block-exit suite locally. Hosted execution is tracked by GitHub Actions after an approved development push.
