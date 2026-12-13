@@ -138,3 +138,14 @@ program's output and status are compared using equivalent inputs. The real
 musl entry path and AArch64 TPIDR_EL0 are exercised. The demonstrated build
 does not require guest `brk` or `mmap`. Their policy, permissions and cache
 invalidation are covered by repository tests.
+
+## Third-party source and licenses
+
+Xenarch's MIT license covers its own source and fixtures. These optional
+builds use separate upstream archives and runtime packages kept outside
+Git. Preserve the applicable upstream notices when redistributing any
+such source or built guest program. The source archives provide musl's
+`COPYRIGHT`, sbase's `LICENSE`, BusyBox's `LICENSE`, and Lua's license
+in `doc/readme.html`. The SQLite amalgamation carries its public-domain
+notice. Consult the packaged GCC runtime notices for linked compiler
+runtime objects.

@@ -470,6 +470,49 @@ void process_startup() {
     check(std::holds_alternative<LoadError>(load_elf(file, invalid)));
 }
 
+void process_program_headers() {
+    auto file = elf_fixture();
+    std::array<std::uint8_t, 56> load{};
+    std::ranges::copy(std::span(file).subspan(64, 56), load.begin());
+    file.resize(248);
+    put(file, 24, 8, base + 240);
+    put(file, 56, 2, 3);
+    std::ranges::fill(std::span(file).subspan(64, 176), std::uint8_t{});
+    std::ranges::copy(load, file.begin() + 176);
+    put(file, 184, 8, 0);
+    put(file, 208, 8, file.size());
+    put(file, 216, 8, file.size());
+    put(file, 64, 4, PT_PHDR);
+    put(file, 72, 8, 64);
+    put(file, 80, 8, base + 64);
+    put(file, 96, 8, 168);
+    put(file, 104, 8, 168);
+    const ProcessConfig config{{"fixture"}, {}, {}};
+    for (const auto machine : {EM_RISCV, EM_AARCH64}) {
+        put(file, 18, 2, static_cast<unsigned>(machine));
+        put(file, 240, 4, machine == EM_RISCV ? 0x13 : 0xd503201f);
+        check(std::holds_alternative<Machine>(load_elf(file, config)));
+        for (const auto offset : {72U, 80U, 96U, 104U}) {
+            auto bad = file;
+            put(bad, offset, 8, 1);
+            check(std::holds_alternative<LoadError>(load_elf(bad, config)));
+        }
+        auto duplicate = file;
+        std::ranges::copy(std::span(file).subspan(64, 56), duplicate.begin() + 120);
+        check(std::holds_alternative<LoadError>(load_elf(duplicate, config)));
+        auto late = file;
+        std::swap_ranges(late.begin() + 64, late.begin() + 120, late.begin() + 176);
+        check(std::holds_alternative<LoadError>(load_elf(late, config)));
+        auto alias = file;
+        std::ranges::copy(std::span(file).subspan(176, 56), alias.begin() + 120);
+        put(alias, 136, 8, base - 4096);
+        put(alias, 192, 8, base + 4096);
+        put(alias, 24, 8, base + 4096 + 240);
+        put(alias, 80, 8, base - 4096 + 64);
+        check(std::holds_alternative<Machine>(load_elf(alias, config)));
+    }
+}
+
 void static_tls_headers() {
     auto file = elf_fixture();
     file.resize(264);
@@ -921,6 +964,7 @@ int main(int argc, char** argv) {
     faults_and_limits();
     executable_validation();
     process_startup();
+    process_program_headers();
     static_tls_headers();
     process_syscalls(GuestProfile::rv64im, 0x73);
     process_syscalls(GuestProfile::aarch64, 0xd4000001);

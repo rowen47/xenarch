@@ -55,3 +55,34 @@ ci(build): add automated Linux regression checks
 
 Report the branch and commit hash, implemented functionality, tests performed
 and their outcomes, known limitations, push status, and CI status when available.
+
+
+## Versioning and release policy
+
+Use Semantic Versioning and explicit experimental or prerelease labels where appropriate.
+
+- Patch version: bug fixes and minor corrections.
+- Minor version: significant new functionality.
+- Major version: incompatible changes to established public interfaces.
+
+Maintain feature branches, meaningful local commits and periodic GitHub pushes.
+
+At the completion of each substantial version milestone:
+
+1. Complete relevant implementation and verification.
+2. Update the README, compatibility matrix and changelog.
+3. Review limitations and security implications.
+4. Prepare a release candidate.
+5. Obtain project-owner approval.
+6. Integrate into the designated release branch.
+7. Create and push an annotated version tag.
+8. Create a GitHub release or prerelease.
+9. Begin the next version on a separate development branch.
+
+Never modify existing release tags or rewrite published history.
+
+Keep the repository private unless explicitly instructed otherwise.
+
+Prioritize implementation over repetitive Git operations, documentation and CI polling.
+
+Do not create releases merely to increase the version number.

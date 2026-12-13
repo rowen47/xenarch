@@ -36,6 +36,7 @@ retain the original baseline and toolchain setup.
 
 ## Project references
 
+- [Changelog](CHANGELOG.md)
 - [Architecture and contracts](ARCHITECTURE.md)
 - [ISA support](ISA_SUPPORT.md) and [ABI support](ABI_SUPPORT.md)
 - [Shared IR](docs/IR.md), [frontend guide](docs/FRONTEND.md), and [host backend guide](docs/HOST_BACKEND.md)

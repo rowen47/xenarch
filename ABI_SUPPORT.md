@@ -18,7 +18,9 @@ settings. Each vector is capped at 256 strings, and the complete initial
 frame must fit in the 64 KiB stack. Auxv includes the mapped program header
 table, entry, 4 KiB page size, synthetic UID/GID 1000, zero hardware feature
 bits and a public deterministic 16-byte `AT_RANDOM` payload. The latter is
-for reproducible startup and carries no entropy guarantee. ELF GNU_RELRO
+for reproducible startup and carries no entropy guarantee. A declared
+`PT_PHDR` must precede load segments and match the program header table
+in the file and in readable guest memory. ELF GNU_RELRO
 metadata is accepted with the segment's original permissions.
 One static `PT_TLS` template is supported, with a maximum of 1 MiB and a
 power-of-two alignment up to 4 KiB. The loader validates the initialized

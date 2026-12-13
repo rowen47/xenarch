@@ -321,3 +321,12 @@
   documentation only and reuses the verified sprint test and benchmark results.
 - The [candidate guide](docs/V0.2.md) records the compatibility matrix,
   reproduction commands, implementation walkthrough, and next milestones.
+
+## v0.2.0-experimental final local acceptance
+
+- Corrected Linux-process `PT_PHDR` validation and added tests for both guests.
+- Optimized and ASan/UBSan regressions, cached application fixtures against
+  pinned QEMU, and byte-identical workspace builds passed. The final local
+  candidate includes the changelog and the owner's versioning policy.
+- Ready for separately approved integration and publication. Existing
+  stable refs and release tags were preserved.

@@ -290,3 +290,27 @@ lockstep passed 84 cases and 243 multi-instruction exits, including REV16,
 REV32, REV, the unallocated W variant, and both widths of SIMD-lane SCVTF
 and UCVTF. The LLVM fixture and 72 CLI and 10 QEMU process comparisons
 passed again. The local sanitizer run disabled leak detection.
+
+## v0.2 final local acceptance
+
+The Linux-process loader now validates declared program-header metadata
+independently of TLS. RV64 and AArch64 regressions verify correct
+declarations, incorrect offsets, sizes and addresses, duplicate and late
+declarations, and a valid image with multiple readable table mappings.
+The freestanding load path and instruction execution are unchanged.
+[ELF program-header specification](https://gabi.xinuos.com/elf/08-pheader.html)
+
+- Optimized and ASan/UBSan core/CLI suites passed with 40,483 assertions
+  each on the interpreter and portable-block runners and 40,492 on native.
+  Each suite ran 72 CLI fixtures, 10 QEMU process comparisons and 13 AArch64
+  fault cases. Local LeakSanitizer was disabled.
+- Previously built graph and kernel workloads, sbase utilities, all seven
+  BusyBox applets, Lua scenarios and SQLite matched pinned QEMU again on
+  RV64 and AArch64 across all three backends.
+- Two independent workspace build directories produced byte-identical
+  CLI binaries. The final SHA-256 was
+  `da4ffc14034afc3cc676b93bd1f45b58b855c34cddccca11e7ca5e0c3d22d57d`.
+- The unchanged instruction and block paths reuse the baseline QEMU
+  lockstep and 95 architectural signature results. Benchmarks also use
+  baseline measurements. Hosted CI for this local candidate is pending
+  the separately authorized push.

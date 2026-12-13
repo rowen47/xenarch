@@ -140,6 +140,7 @@ Image load(std::span<const std::uint8_t> file, ProcessConfig* process) {
     std::optional<std::uint64_t> declared_program_headers;
     std::optional<FileMapping> tls;
     std::vector<FileMapping> readable_loads;
+    bool saw_load = false;
     std::uint64_t image_end{};
     for (std::size_t index = 0; index < phnum; ++index) {
         const auto header = file.subspan(phoff + index * program_header_size, program_header_size);
@@ -166,15 +167,24 @@ Image load(std::span<const std::uint8_t> file, ProcessConfig* process) {
             if ((flags & PF_X) != 0) return LoadError{"executable stack is unsupported"};
             continue;
         }
+        if (process && type == PT_PHDR) {
+            const auto table_size = phnum * program_header_size;
+            if (declared_program_headers || saw_load || offset != phoff ||
+                filesz != table_size || memsz != table_size) {
+                return LoadError{"invalid PT_PHDR declaration"};
+            }
+            declared_program_headers = address;
+            continue;
+        }
         if (type == PT_NOTE || type == PT_PHDR || type == PT_GNU_EH_FRAME ||
             type == PT_RISCV_ATTRIBUTES || (process && type == PT_GNU_RELRO)) {
             if (!contains(file.size(), offset, filesz)) {
                 return LoadError{"metadata program header exceeds file"};
             }
-            if (type == PT_PHDR) declared_program_headers = address;
             continue;
         }
         if (type != PT_LOAD) return LoadError{"unsupported program header type"};
+        saw_load = true;
 
         if (flags > (PF_R | PF_W | PF_X) || (flags & (PF_W | PF_X)) == (PF_W | PF_X)) {
             return LoadError{"invalid or writable-executable load segment"};
@@ -193,7 +203,8 @@ Image load(std::span<const std::uint8_t> file, ProcessConfig* process) {
         if (process && (flags & PF_R) != 0) {
             readable_loads.push_back({offset, address, filesz});
             if (phoff >= offset && contains(filesz, phoff - offset, phnum * program_header_size)) {
-                program_headers = address + (phoff - offset);
+                const auto mapped = address + (phoff - offset);
+                if (!declared_program_headers || mapped == *declared_program_headers) program_headers = mapped;
             }
         }
         if ((flags & PF_X) != 0 && entry >= address && contains(filesz, entry - address, alignment)) {
@@ -212,12 +223,11 @@ Image load(std::span<const std::uint8_t> file, ProcessConfig* process) {
         if (!program_headers || image_end > stack_top - stack_size - guest_page_size) {
             return LoadError{"Linux process requires mapped ELF headers and an image below the stack"};
         }
-        if (tls && ((declared_program_headers && declared_program_headers != program_headers) ||
-                    (tls->size != 0 && std::ranges::none_of(readable_loads, [&](const FileMapping& mapping) {
+        if (tls && tls->size != 0 && std::ranges::none_of(readable_loads, [&](const FileMapping& mapping) {
                         return tls->offset >= mapping.offset &&
                                contains(mapping.size, tls->offset - mapping.offset, tls->size) &&
                                tls->address == mapping.address + (tls->offset - mapping.offset);
-                    })))) {
+                    })) {
             return LoadError{"static TLS template is outside its readable file mapping"};
         }
         if (!valid_files(process->files) || !initialize_stack(machine, *process, *program_headers, phnum)) {
