@@ -65,7 +65,17 @@ std::optional<ir::Operation> decode(std::uint32_t bits) {
     case 0x33:
     case 0x3b: {
         const bool word = opcode == 0x3b;
-        const auto op = alu_register(funct3, bits >> 25, word);
+        const auto funct7 = bits >> 25;
+        if (funct7 == 1) {
+            if (word && funct3 >= 1 && funct3 <= 3) return {};
+            constexpr std::array operations{
+                MulDiv::multiply, MulDiv::multiply_high_signed, MulDiv::multiply_high_mixed,
+                MulDiv::multiply_high_unsigned, MulDiv::divide_signed, MulDiv::divide_unsigned,
+                MulDiv::remainder_signed, MulDiv::remainder_unsigned,
+            };
+            return ProductQuotient{operations[funct3], rd, rs1, rs2, word};
+        }
+        const auto op = alu_register(funct3, funct7, word);
         if (op) return Integer{*op, rd, rs1, rs2, word};
         return {};
     }

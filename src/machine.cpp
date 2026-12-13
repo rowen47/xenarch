@@ -5,6 +5,7 @@
 
 #include <bit>
 #include <iomanip>
+#include <limits>
 #include <ostream>
 #include <sstream>
 #include <type_traits>
@@ -59,6 +60,53 @@ std::uint64_t integer(Alu op, std::uint64_t lhs, std::uint64_t rhs, bool word) {
     return 0;
 }
 
+// Combine four unsigned 32 x 32 products without a nonstandard wide type.
+std::uint64_t high_product(std::uint64_t lhs, std::uint64_t rhs) {
+    constexpr std::uint64_t mask = 0xffffffffU;
+    const auto low = (lhs & mask) * (rhs & mask);
+    const auto middle_left = (lhs >> 32) * (rhs & mask) + (low >> 32);
+    const auto middle_right = (lhs & mask) * (rhs >> 32) + (middle_left & mask);
+    return (lhs >> 32) * (rhs >> 32) + (middle_left >> 32) + (middle_right >> 32);
+}
+
+std::uint64_t signed_division(std::uint64_t lhs, std::uint64_t rhs, bool remainder) {
+    if (rhs == 0) return remainder ? lhs : std::numeric_limits<std::uint64_t>::max();
+    const auto dividend = signed_bits(lhs);
+    const auto divisor = signed_bits(rhs);
+    if (dividend == std::numeric_limits<std::int64_t>::min() && divisor == -1) {
+        return remainder ? 0 : lhs;
+    }
+    return static_cast<std::uint64_t>(remainder ? dividend % divisor : dividend / divisor);
+}
+
+std::uint64_t multiply_divide(MulDiv op, std::uint64_t lhs, std::uint64_t rhs, bool word) {
+    if (word) {
+        lhs &= 0xffffffffU;
+        rhs &= 0xffffffffU;
+    }
+    switch (op) {
+    case MulDiv::multiply: return lhs * rhs;
+    case MulDiv::multiply_high_signed:
+        // Two's-complement signed high halves subtract the other operand for each sign bit.
+        return high_product(lhs, rhs) - ((lhs >> 63) ? rhs : 0) - ((rhs >> 63) ? lhs : 0);
+    case MulDiv::multiply_high_mixed:
+        return high_product(lhs, rhs) - ((lhs >> 63) ? rhs : 0);
+    case MulDiv::multiply_high_unsigned: return high_product(lhs, rhs);
+    case MulDiv::divide_signed:
+    case MulDiv::remainder_signed:
+        if (word) {
+            lhs = sign_extend<32>(lhs);
+            rhs = sign_extend<32>(rhs);
+        }
+        return signed_division(lhs, rhs, op == MulDiv::remainder_signed);
+    case MulDiv::divide_unsigned:
+        return rhs == 0 ? std::numeric_limits<std::uint64_t>::max() : lhs / rhs;
+    case MulDiv::remainder_unsigned:
+        return rhs == 0 ? lhs : lhs % rhs;
+    }
+    return 0;
+}
+
 bool taken(Condition condition, std::uint64_t lhs, std::uint64_t rhs) {
     switch (condition) {
     case Condition::equal: return lhs == rhs;
@@ -93,6 +141,10 @@ std::optional<Fault> apply(Machine& machine, const Operation& operation,
         using T = std::decay_t<decltype(op)>;
         if constexpr (std::is_same_v<T, Integer>) {
             const auto value = integer(op.op, operand(cpu, op.left), operand(cpu, op.right), op.word);
+            cpu.set_reg(op.destination.index, op.word ? sign_extend<32>(value) : value);
+        } else if constexpr (std::is_same_v<T, ProductQuotient>) {
+            const auto value = multiply_divide(op.op, cpu.reg(op.left.index),
+                                               cpu.reg(op.right.index), op.word);
             cpu.set_reg(op.destination.index, op.word ? sign_extend<32>(value) : value);
         } else if constexpr (std::is_same_v<T, PcRelative>) {
             cpu.set_reg(op.destination.index, cpu.pc + op.offset);

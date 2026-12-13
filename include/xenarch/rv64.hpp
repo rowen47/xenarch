@@ -6,7 +6,7 @@
 
 namespace xenarch::rv64 {
 
-/// Lower one aligned RV64I instruction word. Empty means outside this profile.
+/// Lower one aligned RV64IM instruction word. Empty means outside this profile.
 std::optional<ir::Operation> decode(std::uint32_t word);
 
 }

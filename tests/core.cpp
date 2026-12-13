@@ -128,6 +128,29 @@ void arithmetic() {
     check(zero.cpu.reg(0) == 0 && zero.cpu.reg(3) == 7);
 }
 
+void multiplication_division() {
+    evaluate(reg(0x33, 0, 1), high, 3, high);
+    evaluate(reg(0x33, 1, 1), high, high, 1ULL << 62);
+    evaluate(reg(0x33, 2, 1), ones, ones, ones);
+    evaluate(reg(0x33, 3, 1), ones, ones, ones - 1);
+    evaluate(reg(0x33, 4, 1), high, ones, high);
+    evaluate(reg(0x33, 4, 1), ones - 6, 3, ones - 1);
+    evaluate(reg(0x33, 5, 1), ones, 2, high - 1);
+    evaluate(reg(0x33, 6, 1), high, ones, 0);
+    evaluate(reg(0x33, 6, 1), ones - 6, 3, ones);
+    evaluate(reg(0x33, 7, 1), ones, 2, 1);
+    for (unsigned f3 = 4; f3 <= 7; ++f3) {
+        evaluate(reg(0x33, f3, 1), high, 0, f3 < 6 ? ones : high);
+        evaluate(reg(0x3b, f3, 1), 0xaabbccdd80000000ULL, 1ULL << 32,
+                 f3 < 6 ? ones : 0xffffffff80000000ULL);
+    }
+    evaluate(reg(0x3b, 0, 1), 0x80000000, 3, 0xffffffff80000000ULL);
+    evaluate(reg(0x3b, 4, 1), 0x80000000, ones, 0xffffffff80000000ULL);
+    evaluate(reg(0x3b, 5, 1), 0xffffffff, 1, ones);
+    evaluate(reg(0x3b, 6, 1), 0x80000000, 0xffffffff, 0);
+    evaluate(reg(0x3b, 7, 1), 0x80000000, 0xffffffff, 0xffffffff80000000ULL);
+}
+
 void memory() {
     Memory memory(16);
     check(memory.map(100, 4, r | w));
@@ -236,7 +259,7 @@ void control_flow() {
 }
 
 void faults_and_limits() {
-    for (const auto bits : {0U, 0xffffffffU, 0x020081b3U, 0x0000100fU, 0x001000f3U,
+    for (const auto bits : {0U, 0xffffffffU, 0x040081b3U, reg(0x3b, 1, 1), reg(0x3b, 2, 1), reg(0x3b, 3, 1), 0x0000100fU, 0x001000f3U,
                             imm(0x1b, 1, 32), imm(0x13, 5, 0x200), imm(0x67, 1, 0),
                             imm(0x03, 7, 0), reg(0x23, 4, 0), branch(2, 0)}) {
         auto machine = program({bits});
@@ -374,6 +397,7 @@ int main(int argc, char** argv) {
     if (argc == 2 && std::string_view(argv[1]) == "blocks") backend = Backend::blocks;
     else if (argc != 1) return 2;
     arithmetic();
+    multiplication_division();
     memory();
     control_flow();
     faults_and_limits();

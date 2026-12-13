@@ -1,6 +1,6 @@
 # Xenarch
 
-Xenarch runs controlled, freestanding RV64I Linux-style ELF executables on an x86-64 Linux host. It includes a step interpreter and a portable translator that caches blocks of decoded operations. Both use the same checked memory and instruction semantics.
+Xenarch runs controlled, freestanding RV64IM Linux-style ELF executables on an x86-64 Linux host. It includes a step interpreter and a portable translator that caches blocks of decoded operations. Both use the same checked memory and instruction semantics.
 
 ## Build and run
 

@@ -20,6 +20,11 @@ struct Integer {
     Operand right;
     bool word{}; // Truncate operands, use 5-bit shift counts, sign-extend result.
 };
+enum class MulDiv {
+    multiply, multiply_high_signed, multiply_high_mixed, multiply_high_unsigned,
+    divide_signed, divide_unsigned, remainder_signed, remainder_unsigned
+};
+struct ProductQuotient { MulDiv op; Reg destination, left, right; bool word; };
 struct PcRelative { Reg destination; std::uint64_t offset; };
 struct Load { Reg destination, base; std::uint64_t offset; std::uint8_t bytes; bool sign; };
 struct Store { Reg source, base; std::uint64_t offset; std::uint8_t bytes; };
@@ -31,6 +36,6 @@ struct Jump {
     std::uint64_t target_mask;
 };
 enum class Effect { fence, environment_call, breakpoint };
-using Operation = std::variant<Integer, PcRelative, Load, Store, Branch, Jump, Effect>;
+using Operation = std::variant<Integer, ProductQuotient, PcRelative, Load, Store, Branch, Jump, Effect>;
 
 }

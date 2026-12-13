@@ -1,4 +1,4 @@
-# RV64I support
+# RV64IM support
 
 | Group | Instructions |
 | --- | --- |
@@ -11,10 +11,21 @@
 | Branches | BEQ, BNE, BLT, BGE, BLTU, BGEU |
 | Jumps | JAL, JALR |
 | Environment and ordering | ECALL, EBREAK, FENCE |
+| 64-bit multiplication | MUL, MULH, MULHSU, MULHU |
+| 64-bit division and remainder | DIV, DIVU, REM, REMU |
+| 32-bit multiplication, division and remainder | MULW, DIVW, DIVUW, REMW, REMUW |
 
 Loads and stores are little-endian and must be naturally aligned. Loads to x0 still check memory and can fault. A taken branch or jump to an unaligned address faults on the control-transfer instruction. A jump to an aligned, inaccessible address completes and the subsequent fetch faults. JALR clears target bit zero. The single-hart execution environment serializes observable effects, so FENCE has no extra runtime effect. Reserved FENCE field combinations are treated as ordinary FENCE as prescribed for a base implementation. EBREAK stops with a breakpoint fault.
 
-Compressed, CSR, instruction-fetch fence, multiply/divide, atomic, floating-point, vector and privileged instructions are outside the profile. Unsupported and malformed encodings produce an illegal-instruction fault with the fetched word. This profile always checks a four-byte fetch, with IALIGN=32.
+Compressed, CSR, instruction-fetch fence, atomic, floating-point, vector and privileged instructions are outside the profile. Unsupported and malformed encodings produce an illegal-instruction fault with the fetched word. This profile always checks a four-byte fetch, with IALIGN=32.
+
+## M arithmetic
+
+Division truncates toward zero and a nonzero signed remainder has the dividend's sign.
+For a zero divisor, the quotient has every bit set and the remainder is the dividend.
+Signed minimum divided by −1 returns the minimum with remainder zero. Word operations
+ignore the upper 32 bits of inputs and sign-extend the low 32-bit result, including DIVUW
+and REMUW. These cases retire normally. [RISC-V M extension specification](https://docs.riscv.org/reference/isa/v20240411/unpriv/m-st-ext.html)
 
 ## Linux-style ECALLs
 

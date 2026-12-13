@@ -74,6 +74,47 @@ def arithmetic():
         yield words, elf(words, data_bytes, len(output)), output
 
 
+def m_expected(funct3, a, b, width):
+    a, b = a % (1 << width), b % (1 << width)
+    sa, sb = signed(a, width), signed(b, width)
+    if funct3 < 4:
+        product = (a * b, sa * sb, sa * b, a * b)[funct3]
+        return product if funct3 == 0 else product >> width
+    if b == 0:
+        return -1 if funct3 < 6 else a
+    if funct3 in (4, 6):
+        quotient = abs(sa) // abs(sb)
+        if (sa < 0) != (sb < 0):
+            quotient = -quotient
+        return quotient if funct3 == 4 else sa - sb * quotient
+    return (a // b) if funct3 == 5 else (a % b)
+
+
+def arithmetic_m():
+    """Arbitrary-precision reference including architectural exceptional operands."""
+    for width, opcode, functions in [(64, 0x33, range(8)), (32, 0x3B, (0, 4, 5, 6, 7))]:
+        minimum = 1 << (width - 1)
+        rng = random.Random(0x4d00 + width)
+        edges = [(0, 0), (1, 0), (MASK, 0), (minimum, 0), (minimum, MASK),
+                 (minimum, minimum), (MASK, MASK), (MASK - 6, 3), (7, MASK - 2),
+                 (MASK - 6, MASK - 2), (minimum - 1, 2), (0xffffffff, 1),
+                 (0xaabbccdd80000000, 0x100000000)]
+        words, data, output = [lui(5, DATA), lui(16, DATA + 4096)], [], []
+        for f3 in functions:
+            for a, b in edges + [(rng.getrandbits(64), rng.getrandbits(64)) for _ in range(11)]:
+                data.extend((a, b))
+                words += [
+                    immediate(0x03, 6, 3, 5, 0), immediate(0x03, 7, 3, 5, 8),
+                    register(opcode, 8, f3, 6, 7, 1),
+                    store(3, 8, 16, 0), addi(5, 5, 16), addi(16, 16, 8),
+                ]
+                output.append(signed(m_expected(f3, a, b, width), width) & MASK)
+        data_bytes = struct.pack(f"<{len(data)}Q", *data).ljust(4096, b"\x00")
+        expected = struct.pack(f"<{len(output)}Q", *output)
+        words += [lui(11, DATA + 4096)] + write(1, len(expected)) + terminate(0)
+        yield words, elf(words, data_bytes, len(expected)), expected
+
+
 def llvm_oracle(words):
     """Cross-check widths of the generated RV64I corpus using the installed LLVM MC."""
     path = ctypes.util.find_library("LLVM-18") or ctypes.util.find_library("LLVM-17")
@@ -93,7 +134,7 @@ def llvm_oracle(words):
     create = library.LLVMCreateDisasmCPUFeatures
     create.argtypes = [ctypes.c_char_p] * 3 + [ctypes.c_void_p, ctypes.c_int] + [ctypes.c_void_p] * 2
     create.restype = ctypes.c_void_p
-    context = create(b"riscv64", b"generic-rv64", b"-c", None, 0, None, None)
+    context = create(b"riscv64", b"generic-rv64", b"-c,+m", None, 0, None, None)
     assert context, "LLVM could not create an RV64 disassembler"
     decode = library.LLVMDisasmInstruction
     decode.argtypes = [ctypes.c_void_p, ctypes.c_void_p, ctypes.c_uint64,
@@ -186,6 +227,9 @@ def run_suite(executable, output_dir):
     for index, (code, binary, expected) in enumerate(arithmetic()):
         words += code
         case(f"arithmetic-{index}", binary, 0, expected, differential=True)
+    for index, (code, binary, expected) in enumerate(arithmetic_m()):
+        words += code
+        case(f"arithmetic-m-{index}", binary, 0, expected, differential=True)
     assembler = shutil.which("riscv64-linux-gnu-as")
     linker = shutil.which("riscv64-linux-gnu-ld")
     if assembler and linker:
@@ -199,7 +243,7 @@ def run_suite(executable, output_dir):
         case("assembled", linked.read_bytes(), 23, b"assembled RV64I\n", differential=True)
     else:
         print("SKIP GNU assembler/linker fixture (RV64 binutils unavailable)")
-    print(f"{cases} CLI fixture runs passed, including 448 arithmetic vectors per backend")
+    print(f"{cases} CLI fixture runs passed, including 448 I and 312 M arithmetic vectors per backend")
     llvm_oracle(words)
     if qemu:
         print(f"{qemu_cases} QEMU user-mode exit/output comparisons passed")

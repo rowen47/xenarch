@@ -98,6 +98,19 @@ def generated_i(seed):
     return Case(f"rv64i-{seed:016x}", tuple(words), seed)
 
 
+def generated_m(seed):
+    rng = random.Random(seed)
+    words = []
+    for opcode, functions in ((0x33, range(8)), (0x3b, (0, 4, 5, 6, 7))):
+        for f3 in functions:
+            for left, right in ((3, 0), (2, 0), (3, 2), (5, 2), (2, 2), (5, 5),
+                                (rng.randrange(64), rng.randrange(64))):
+                words += [immediate(0x03, 4, 3, 31, left * 8), immediate(0x03, 5, 3, 31, right * 8)]
+                words.append(register(opcode, rng.choice((0, 4, 5, 6)), f3, 4, 5, 1))
+                words.append(store(3, 6, 31, 504))
+    return Case(f"rv64m-{seed:016x}", tuple(words), seed)
+
+
 def directed():
     # The loop branches backwards three times. JALR uses an odd input address.
     yield Case("control", (
@@ -276,12 +289,15 @@ def main():
     args.add_argument("--seeds", type=int, default=12, help="number of consecutive generated seeds")
     args.add_argument("--seed", type=lambda value: int(value, 0), default=0x58454e01)
     args.add_argument("--case", help="only run the named fixture")
+    args.add_argument("--rv64i-only", action="store_true", help="exclude the RV64M fixtures")
     options = args.parse_args()
     probe, qemu, directory = (path.resolve() for path in (options.probe, options.qemu, options.directory))
     verify_reference(qemu)
     resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
     directory.mkdir(parents=True, exist_ok=True)
     selected = [*directed(), *(generated_i(options.seed + i) for i in range(options.seeds))]
+    if not options.rv64i_only:
+        selected += [generated_m(options.seed + i) for i in range(options.seeds)]
     selected = [case for case in selected if not options.case or options.case == case.name]
     if not selected:
         args.error("no fixtures selected")

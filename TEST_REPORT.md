@@ -28,3 +28,7 @@ An independent optimized build in a second build directory in the same checkout 
 ## Independent RV64I lockstep
 
 `make lockstep LOCKSTEP_ARGS='--seeds 32'` passed 44 fixtures against the pinned QEMU 8.2.2 binary. It recorded 4,341 successful step comparisons, 34 process exits, seven faults, three classified environment-policy differences, 72 syscall boundaries and 258 memory-changing steps. The comparison covers all 32 GPRs, PC and a 512-byte writable region at every observable step. It uses explicit trap fixtures for illegal instructions, breakpoints, misaligned jumps and branches, fetch/load faults and stores to RX pages. See the [reference contract](docs/adr/0004-qemu-lockstep.md) for observation limits and the distinction between traps and Linux-user policy.
+
+## RV64M
+
+The RV64IM lockstep run with 32 seeds passed 76 fixtures, with 17,205 successful comparisons, 66 exits, seven trap cases, three policy cases, 136 syscall boundaries and 836 memory-changing steps. The suite covered all M encodings, discarded destinations, same-register operands, zero divisors, signed minimum divided by −1 and low-word operand truncation. The ordinary and ASan/UBSan suites passed 39,742 assertions per backend and 48 CLI runs, including 448 RV64I and 312 RV64M Python-oracle vectors per backend. LLVM MC decoded 4,431 fixture words and rejected six malformed words. Ten process-level QEMU comparisons passed.
