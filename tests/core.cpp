@@ -450,7 +450,7 @@ void aarch64_memory_boundaries() {
     }
 #endif
 
-    // STP X0,X1,[SP,#-16]! must leave both the writable half and SP untouched.
+    // STP X0,X1,[SP,#-16]! can store the first element before the second faults.
     auto pair = program({0xa9bf07e0});
     pair.profile = GuestProfile::aarch64;
     check(pair.memory.map(address, 8, r | w) && pair.memory.map(address + 8, 8, r));
@@ -458,10 +458,22 @@ void aarch64_memory_boundaries() {
     pair.cpu.set_reg(1, 99);
     pair.cpu.set_reg(2, 42);
     const auto denied = run_selected(pair, {.instruction_limit = 1});
-    fault_is(denied, Cause::store_access, address);
+    fault_is(denied, Cause::store_access, address + 8);
     std::array<std::uint8_t, 8> bytes{};
     check(denied.retired == 0 && pair.cpu.pc == base && pair.cpu.reg(32) == address + 16 &&
-          pair.memory.read(address, bytes) && little_endian(bytes) == 0);
+          pair.memory.read(address, bytes) && little_endian(bytes) == 99);
+
+    // A load fault must preserve both destinations and the original SP.
+    auto load = program({0xa8c107e0}); // LDP X0,X1,[SP],#16
+    load.profile = GuestProfile::aarch64;
+    check(load.memory.map(address, 8, r) && load.memory.map(address + 8, 8, w));
+    load.cpu.set_reg(32, address);
+    load.cpu.set_reg(1, 99);
+    load.cpu.set_reg(2, 42);
+    const auto failed = run_selected(load, {.instruction_limit = 1});
+    fault_is(failed, Cause::load_access, address + 8);
+    check(failed.retired == 0 && load.cpu.pc == base && load.cpu.reg(32) == address &&
+          load.cpu.reg(1) == 99 && load.cpu.reg(2) == 42);
 }
 
 void shared_cache_profiles() {

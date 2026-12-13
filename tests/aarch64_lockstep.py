@@ -12,8 +12,8 @@ from fixtures import DATA, TEXT
 from qemu_gdb import AARCH64_CPU, AARCH64_SHA256, reference, verify_reference
 
 
-def snapshots(probe, fixture, budget, mode):
-    result = subprocess.run([probe, fixture, str(DATA), str(MEMORY_SIZE), str(budget), mode],
+def snapshots(probe, fixture, address, budget, mode):
+    result = subprocess.run([probe, fixture, str(address), str(MEMORY_SIZE), str(budget), mode],
                             check=True, capture_output=True, timeout=10)
     return [json.loads(line) for line in result.stdout.splitlines()]
 
@@ -48,8 +48,10 @@ def compare(case, budget, probe, qemu, directory):
     fixture = directory / f"{case.name}-{budget}.elf"
     fixture.write_bytes(case.elf())
     fixture.chmod(0o700)
-    initial, *steps = snapshots(probe, fixture, budget, "interpreter")
-    _, *events, final = snapshots(probe, fixture, budget, "native-blocks")
+    watch_offset = len(case.data) - MEMORY_SIZE
+    watch_address = DATA + watch_offset
+    initial, *steps = snapshots(probe, fixture, watch_address, budget, "interpreter")
+    _, *events, final = snapshots(probe, fixture, watch_address, budget, "native-blocks")
     checkpoints = collections.defaultdict(list)
     num_multi = 0
     guards = 0
@@ -71,10 +73,12 @@ def compare(case, budget, probe, qemu, directory):
         require(previous_native, final["retired"] - int(final["exit"] is not None), "fully native condition path")
     if case.name == "native-indexed" and budget == 1024:
         require(final["native_memory_retired"], 4, "indexed native transfers")
+    if case.name == "native-writeback" and budget == 1024:
+        require(final["native_memory_retired"], 12, "writeback and pair native transfers")
     require(final["retired"], sum(step["retired"] for step in steps), "retirement")
     with reference(qemu, fixture, directory, AARCH64_CPU) as (rsp, process):
         def state():
-            return rsp.state(DATA, MEMORY_SIZE, aarch64=True)
+            return rsp.state(watch_address, MEMORY_SIZE, aarch64=True)
 
         before = state()
         compare_state(initial, before, retired=0)
@@ -93,11 +97,17 @@ def compare(case, budget, probe, qemu, directory):
                 require(stop["kind"] in "ST" and stop["code"] == cause, True, "fault-stop")
                 require(final["fault"], expected["fault"], "native-fault")
                 require(expected["fault"]["cause"], case.fault, "cause")
-                if case.name == "guard-index-unmapped":
-                    require(expected["fault"]["value"], DATA + (0x8000 << 3), "indexed fault address")
+                if case.fault_address is not None:
+                    require(expected["fault"]["value"], case.fault_address, "fault address")
                 fault_state = state()
                 compare_state(expected, fault_state)
                 compare_state(final, fault_state)
+                if case.partial_store:
+                    offset, stored = case.partial_store
+                    offset -= watch_offset
+                    memory = bytearray.fromhex(before["memory"])
+                    memory[offset:offset + len(stored)] = stored
+                    before["memory"] = memory.hex()
                 compare_state(before, fault_state)
                 break
             retired += 1
@@ -131,7 +141,8 @@ def main(probe, qemu, directory):
     loop = Case("budget", tuple(setup() + [mov(6, 9),
         mem(7, 28, 0), add(7, 7, 1), mem(7, 28, 0, load=False),
         add(6, 6, 1, sub=True, flags=True), branch(-16, 1), *end(0)]), bytes(MEMORY_SIZE))
-    cases = [(case, 1024) for case in [vector_case(), *faults(), *(generated(0x4100 + i) for i in range(12))]]
+    fault_cases = list(faults())
+    cases = [(case, 1024) for case in [vector_case(), *fault_cases, *(generated(0x4100 + i) for i in range(12))]]
     cases.extend((case, budget) for case in native_cases() for budget in (4, 10, 1024))
     cases.extend((loop, budget) for budget in (0, 1, 4, 9, 27, 1024))
     results = {}
@@ -145,7 +156,7 @@ def main(probe, qemu, directory):
                 {"case": name, "error": str(error)}, indent=2) + "\n")
             raise
         totals.update(results[name])
-    assert totals["multi_exits"] and totals["native_memory"] and totals["fault"] == 6 and totals["guards"]
+    assert totals["multi_exits"] and totals["native_memory"] and totals["fault"] == len(fault_cases) and totals["guards"]
     (directory / "verified.json").write_text(json.dumps(
         {"qemu_sha256": AARCH64_SHA256, "totals": totals, "cases": results}, indent=2) + "\n")
     print(f"AArch64 {len(cases)} cases: {dict(totals)}")

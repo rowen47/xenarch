@@ -27,6 +27,16 @@ def indexed(rt, rn, rm, *, option=3, scaled=False, size=3, load=True):
             scaled << 12 | rn << 5 | rt)
 
 
+def writeback(rt, rn, offset, *, pre=False, size=3, opc=1):
+    return (0x38000400 | size << 30 | opc << 22 | (offset & 511) << 12 |
+            pre << 11 | rn << 5 | rt)
+
+
+def pair(rt, rt2, rn, offset=0, *, mode=2, wide=True, load=True):
+    return (0x28000000 | wide << 31 | mode << 23 | load << 22 |
+            (offset // (8 if wide else 4) & 127) << 15 | rt2 << 10 | rn << 5 | rt)
+
+
 def branch(offset, condition=None):
     if condition is None:
         return 0x14000000 | ((offset // 4) & 0x3FFFFFF)
@@ -58,6 +68,8 @@ class Case:
     output: bytes | None = None
     status: int = 0
     fault: str | None = None
+    fault_address: int | None = None
+    partial_store: tuple[int, bytes] | None = None
 
     def elf(self):
         code = struct.pack(f"<{len(self.words)}I", *self.words)
@@ -144,6 +156,27 @@ def native_cases():
         indexed(12, 31, 5, option=7, scaled=True),            # SXTX and SP
     ]
     yield Case("native-indexed", tuple(index_words + end(0)), bytes([31]) * MEMORY_SIZE)
+    yield writeback_case()
+
+
+def writeback_case():
+    words = setup() + [add(9, 28, 24), mov(4, 0xff80), mov(5, 0xbeef),
+                       add(31, 28, 128), branch(4)]
+    words += [
+        pair(4, 5, 31, -16, mode=3, load=False), # STP pre-index with SP
+        pair(6, 7, 31, 16, mode=1),             # LDP post-index with SP
+        pair(4, 31, 9, -8, mode=3, wide=False, load=False),
+        pair(9, 8, 9, wide=False),               # offset LDP may alias base
+        add(11, 9, 0),
+        add(9, 28, 49),
+        writeback(4, 9, -1, pre=True, size=0, opc=0),
+        writeback(10, 9, 4, size=0, opc=3),     # signed byte into W10
+        writeback(31, 9, 0, size=2),            # discarded load still accesses memory
+    ]
+    words += [mem(reg, 28, 8 * i, load=False) for i, reg in enumerate((6, 7, 11, 8, 10))]
+    expected = struct.pack("<5Q", 0xff80, 0xbeef, 0xff80, 0, 0xffffff80)
+    return Case("native-writeback", tuple(words + write(len(expected)) + end(0)),
+                bytes(MEMORY_SIZE), expected)
 
 
 def faults():
@@ -160,13 +193,27 @@ def faults():
         fault="store-access-fault")
     yield Case("guard-index-unmapped", tuple(prefix + [mov(4, 0), mov(7, 7), branch(4),
         indexed(7, 28, 4, option=2, scaled=True, load=False), mov(4, 0x8000), branch(-8)]),
-        data, fault="store-access-fault")
+        data, fault="store-access-fault", fault_address=DATA + (0x8000 << 3))
+    # Faults at the next virtual page are visible in both ELF loaders. The
+    # first successful iteration compiles a pair for the previous address.
+    page = bytes(4096)
+    for load in (False, True):
+        suffix = "load" if load else "store"
+        cause = suffix + "-access-fault"
+        first = None if load else (4088, struct.pack("<Q", 0x62))
+        yield Case(f"guard-pair-{suffix}", tuple(prefix + [add(9, 28, 4080), mov(4, 0x31),
+            mov(5, 0x43), branch(4), pair(4, 5, 9, 8, mode=1, load=load),
+            mov(4, 0x62), branch(-8)]), page, fault=cause, fault_address=DATA + 4096,
+            partial_store=first)
+    yield Case("guard-writeback-load", tuple(prefix + [add(9, 28, 4088), branch(4),
+        writeback(4, 9, 8), branch(-4)]), page, fault="load-access-fault", fault_address=DATA + 4096)
 
 
 def integration(executable, directory):
     import subprocess
     directory.mkdir(parents=True, exist_ok=True)
-    for case in [vector_case(), *faults()]:
+    cases = [vector_case(), writeback_case(), *faults()]
+    for case in cases:
         fixture = directory / (case.name + ".elf")
         fixture.write_bytes(case.elf())
         for backend in ("interpreter", "blocks", "native"):
@@ -178,7 +225,7 @@ def integration(executable, directory):
                 assert (result.returncode, result.stdout) == (case.status, case.output), result
             if backend == "native":
                 assert b"native-retired=0\n" not in result.stderr, result
-    print("AArch64 arithmetic vectors and six fault cases passed on all three backends")
+    print(f"AArch64 arithmetic and writeback vectors and {len(cases) - 2} fault cases passed on all three backends")
 
 
 if __name__ == "__main__":

@@ -14,6 +14,10 @@ sampled permitted contiguous backing region after an alignment and range
 check. Supported index operands use the same scaling and sign/zero-extension
 as the interpreter. SP-based access also checks the original SP alignment.
 A guard failure must precede all effects of the attempted instruction.
+Writeback uses a scratch register until memory completes. A native pair
+checks both elements against one region before either access. A guard
+exit resumes at the pair so the portable path can report the failing
+element and preserve an earlier successful STP transfer.
 
 Each cache belongs to one execution and profile. Mappings are immutable
 during a run. Code pages transition from writable to executable before being

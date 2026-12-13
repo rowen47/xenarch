@@ -6,7 +6,6 @@
 4. Expand Linux compatibility from a test ABI with a standard initial stack, guarded memory mapping and a deliberate syscall policy. Integrate debugging around typed stop reasons and reproducible event streams.
 5. Evaluate deterministic replay, reverse execution and profiling on a published corpus. Assess process isolation separately before accepting arbitrary untrusted guests.
 
-The next v0.2 development milestone is to lower checked AArch64 writeback
-and paired memory. Verify atomic register and memory recovery on faults
-and compare cache behavior on larger compiled workloads before adding
-another guest architecture.
+The next v0.2 development milestones are to investigate the RV64 native
+graph regression and to run a statically linked command-line application
+through a bounded Linux process ABI.

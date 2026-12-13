@@ -24,7 +24,7 @@ struct Exit {
 };
 
 // SysV AMD64 leaf function. RDI points to the register bank and RSI to NZCV. Only
-// RAX, RCX, RDX and flags are clobbered. Returns the materialized exit.
+// RAX, RCX, RDX, R8 and flags are clobbered. Returns the materialized exit.
 class Emitter {
 public:
     std::vector<std::uint8_t> bytes{0xf3, 0x0f, 0x1e, 0xfa}; // ENDBR64 for CET.
@@ -82,7 +82,7 @@ public:
     }
 
     void load(const Load& op, Window window, std::uint64_t pc, std::size_t index) {
-        checked_address(op.base, op.offset, op.bytes, op.address, window, pc, index);
+        checked_address(op.base, op.offset, op.bytes, op.bytes, op.address, window, pc, index);
         // mov/movsx/movzx from [rcx+rax] into the guest result register.
         switch (op.bytes) {
         case 1:
@@ -103,15 +103,33 @@ public:
         }
         if (op.width == ResultWidth::zero32 && op.sign) emit({0x89, 0xc0});
         if (op.destination.index != 0) store(op.destination);
+        writeback(op.base, op.address);
     }
 
     void store_memory(const Store& op, Window window, std::uint64_t pc, std::size_t index) {
-        checked_address(op.base, op.offset, op.bytes, op.address, window, pc, index);
+        checked_address(op.base, op.offset, op.bytes, op.bytes, op.address, window, pc, index);
         operand(2, op.source);
         // mov [rcx+rax],dl/dx/edx/rdx.
         if (op.bytes == 2) emit({0x66});
         if (op.bytes == 8) emit({0x48});
         emit({op.bytes == 1 ? std::uint8_t{0x88} : std::uint8_t{0x89}, 0x14, 0x01});
+        writeback(op.base, op.address);
+    }
+
+    void pair(const Pair& op, Window window, std::uint64_t pc, std::size_t index) {
+        // A single permitted window proves both transfers safe. If either
+        // cannot be proved, the portable path reproduces ordered STP effects.
+        checked_address(op.base, op.offset, op.bytes, 2U * op.bytes, op.address, window, pc, index);
+        const auto transfer = [&](Reg reg, std::uint8_t displacement) {
+            if (!op.load) operand(2, reg);
+            if (op.bytes == 8) emit({0x48});
+            emit({op.load ? std::uint8_t{0x8b} : std::uint8_t{0x89},
+                  0x54, 0x01, displacement}); // mov between edx/rdx and [rcx+rax+disp8]
+            if (op.load && reg.index != 0) store(reg, 2);
+        };
+        transfer(op.first, 0);
+        transfer(op.second, op.bytes);
+        writeback(op.base, op.address);
     }
 
     void finish(std::uint64_t fallthrough, std::size_t count) {
@@ -151,7 +169,7 @@ private:
         }
     }
 
-    void checked_address(Reg base, std::uint64_t offset, std::uint8_t width,
+    void checked_address(Reg base, std::uint64_t offset, std::uint8_t alignment, unsigned span,
                          const AddressForm& address, Window window, std::uint64_t pc,
                          std::size_t index) {
         operand(0, base);
@@ -166,14 +184,21 @@ private:
             if (modifier.amount != 0) emit({0x48, 0xc1, 0xe1, modifier.amount}); // shl rcx,imm8
             emit({0x48, 0x01, 0xc8});
         }
-        if (offset != 0) {
+        if (address.update == AddressUpdate::after) {
+            emit({0x49, 0x89, 0xc0}); // mov r8,rax, keeping the access address
+            if (offset != 0) {
+                constant(1, offset);
+                emit({0x49, 0x01, 0xc8}); // add r8,rcx
+            }
+        } else if (offset != 0) {
             constant(1, offset);
             emit({0x48, 0x01, 0xc8}); // add rax,rcx (guest wraparound)
         }
-        alignment_guard(width, pc, index);
+        if (address.update == AddressUpdate::before) emit({0x49, 0x89, 0xc0});
+        alignment_guard(alignment, pc, index);
         constant(1, window.guest_base);
         emit({0x48, 0x29, 0xc8}); // sub rax,rcx
-        constant(1, window.size - width);
+        constant(1, window.size - span);
         emit({0x48, 0x39, 0xc8}); // cmp rax,rcx
         guard(0x87, pc, index); // ja, unsigned bounds check
         constant(1, reinterpret_cast<std::uintptr_t>(window.host_base));
@@ -204,9 +229,14 @@ private:
         }
     }
 
-    void store(Reg reg) {
-        emit({0x48, 0x89, 0x87}); // mov [rdi+disp32],rax
+    void store(Reg reg, unsigned host = 0) {
+        emit({static_cast<std::uint8_t>(host == 8 ? 0x4c : 0x48), 0x89,
+              static_cast<std::uint8_t>(0x87 | ((host & 7) << 3))});
         little(reg.index * sizeof(std::uint64_t), 4);
+    }
+
+    void writeback(Reg base, const AddressForm& address) {
+        if (address.update != AddressUpdate::none) store(base, 8);
     }
 
     void put_reg(Reg reg, std::uint64_t value) {
@@ -328,12 +358,12 @@ NativeCode NativeCode::compile(std::span<const FetchResult> block, Machine& mach
     // Sample a permitted contiguous region. Its address, rights and backing
     // storage stay fixed throughout this run. Generated guards recheck the
     // actual effective address before entering it.
-    const auto select = [&](Reg base, std::uint64_t offset, std::uint8_t width,
+    const auto select = [&](Reg base, std::uint64_t offset, unsigned width,
                             const AddressForm& form, Access access) -> std::optional<Window> {
-        if (form.update != AddressUpdate::none || form.pc_relative) return {};
+        if (form.pc_relative) return {};
         if (form.index) {
             const auto& modifier = form.index_modifier;
-            if (modifier.shift != ShiftKind::left || modifier.invert ||
+            if (form.update != AddressUpdate::none || modifier.shift != ShiftKind::left || modifier.invert ||
                 (modifier.extend_bits != 0 && modifier.extend_bits != 32 && modifier.extend_bits != 64)) return {};
         }
         const auto address = resolve_address(machine.cpu, base, offset, form).access;
@@ -363,6 +393,12 @@ NativeCode NativeCode::compile(std::span<const FetchResult> block, Machine& mach
             const auto window = select(store->base, store->offset, store->bytes, store->address, Access::write);
             if (!window) break;
             emitter.store_memory(*store, *window, pc, count);
+            memory_mask |= std::uint32_t{1} << count;
+        } else if (const auto* pair = std::get_if<Pair>(&instruction->operation)) {
+            const auto window = select(pair->base, pair->offset, 2U * pair->bytes, pair->address,
+                                       pair->load ? Access::read : Access::write);
+            if (!window) break;
+            emitter.pair(*pair, *window, pc, count);
             memory_mask |= std::uint32_t{1} << count;
         } else if (!emitter.lower(*instruction, pc, alignment)) {
             break;

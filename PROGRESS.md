@@ -116,3 +116,16 @@
 - Compared with `747d4d5`, A64 native coverage reached 97.2% for the graph and
   81.4% for the kernel workload, yielding 3.60× and 1.68× median speedups,
   respectively. Writeback and paired memory remain portable fallback.
+
+## v0.2 native AArch64 writeback and pairs
+
+- Native lowering implements single-register pre/post-index writeback and
+  W/X pairs when both elements fit in a checked region. Baseline A64 STP
+  uses ordered element writes. The portable path preserves a successful
+  first store if the second faults, and both pair forms skip register
+  writeback on failure.
+- Pinned Cortex-A57 QEMU passed 37 cases, 143 multi-instruction exits,
+  five native guards and nine faults. Regressions and ASan/UBSan passed.
+  Both compiled workloads matched the previous oracle outputs.
+- Pairs outside one native region fall back to checked element accesses.
+  RV64 native performance and Linux process startup are the next tasks.

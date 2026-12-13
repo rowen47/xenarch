@@ -283,17 +283,22 @@ std::optional<Fault> apply(Machine& machine, const Instruction& instruction, uns
         } else if constexpr (std::is_same_v<T, Pair>) {
             const auto [address, updated] = resolve_address(cpu, op.base, op.offset, op.address);
             if (auto invalid = data_alignment(cpu, op.base, op.address, address, op.bytes, op.load)) return invalid;
-            std::array<std::uint8_t, 16> buffer{};
-            const auto bytes = std::span(buffer).first(2U * op.bytes);
-            const auto first = bytes.first(op.bytes), second = bytes.last(op.bytes);
+            const auto second_address = address + op.bytes;
+            std::array<std::uint8_t, 8> first_buffer{}, second_buffer{};
+            const auto first = std::span(first_buffer).first(op.bytes);
+            const auto second = std::span(second_buffer).first(op.bytes);
             if (op.load) {
-                if (!machine.memory.read(address, bytes)) return Fault{Cause::load_access, address};
+                if (!machine.memory.read(address, first)) return Fault{Cause::load_access, address};
+                if (!machine.memory.read(second_address, second)) return Fault{Cause::load_access, second_address};
                 cpu.set_reg(op.first.index, little_endian(first));
                 cpu.set_reg(op.second.index, little_endian(second));
             } else {
+                // Baseline A64 STP performs two ordered writes. A fault on the
+                // second transfer leaves the first visible without writeback.
                 put_bytes(first, cpu.reg(op.first.index));
                 put_bytes(second, cpu.reg(op.second.index));
-                if (!machine.memory.write(address, bytes)) return Fault{Cause::store_access, address};
+                if (!machine.memory.write(address, first)) return Fault{Cause::store_access, address};
+                if (!machine.memory.write(second_address, second)) return Fault{Cause::store_access, second_address};
             }
             if (op.address.update != AddressUpdate::none) cpu.set_reg(op.base.index, updated);
         } else if constexpr (std::is_same_v<T, Branch>) {

@@ -119,3 +119,15 @@ for the RV64IMC guest.
   CLI cases and both dual-architecture compiled workloads passed.
 - The regression and dual-architecture workload suites also passed under
   ASan/UBSan with local leak detection disabled due to the sandbox.
+
+## AArch64 native writeback and paired memory
+
+Pinned Cortex-A57 QEMU passed 37 cases and 1,575 retirements, including
+623 generated instructions, 198 generated memory accesses and 143
+multi-instruction exits. The comparison observed five native guard exits
+and nine faults. The page-boundary cases compare the visible first STP
+store, unchanged LDP destination registers, base writeback and the faulting
+PC. Xenarch also checks the failing element's address. The local core,
+CLI and ASan/UBSan regressions passed. Local leak detection and RV64 CLI
+tool discovery checks were skipped in those invocations. Separate runs
+passed both dual-architecture C workloads against pinned QEMU.

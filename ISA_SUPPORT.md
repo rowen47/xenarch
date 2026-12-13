@@ -73,6 +73,9 @@ width restrictions and reserved subencodings are checked during decoding.
 A64 W writes zero-extend, and flag-setting operations update NZCV even when Rd
 discards the result. A64 division by zero yields zero. Xenarch's memory policy
 requires natural alignment plus 16-byte SP alignment for SP-based memory
-operations. Pair transfers use one validated range. The narrower memory
-policy and precise pair recovery are Xenarch execution-environment choices.
+operations. Baseline A64 pairs perform two element accesses. LDP updates
+its destination registers only after both reads complete. STP can leave its
+first store visible if the second faults. Both defer base writeback until
+the transfers complete. Xenarch models ordinary single-threaded RAM and
+does not advertise FEAT_LSE2.
 [Arm A64 reference](https://support.arm.com/documentation/ddi0596/2021-09/Base-Instructions)
