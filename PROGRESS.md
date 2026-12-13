@@ -75,3 +75,258 @@
 - Added GitHub-hosted Linux regression, sanitizer, and checksum-pinned QEMU lockstep jobs. The workflow YAML parsed and each shell step passed syntax checks.
 - The local GCC 13 and Python 3.12 regression and ASan/UBSan runs passed 69 CLI cases each. The optional GNU assembler/linker and process-level QEMU integration checks were skipped in those runs. Local LeakSanitizer was disabled because of the sandbox.
 - The CI reference binary passed both 76-fixture instruction runs and the 41-run native block-exit suite locally. Hosted execution is tracked by GitHub Actions after an approved development push.
+
+## v0.2 shared frontend checkpoint
+
+- Moved decoder selection and Linux register layout into guest frontend profiles. The existing fetch, interpreter, block cache, trace, ELF validation and native guard paths remain shared. Typed integer results distinguish 64-bit, sign-extending 32-bit and zero-extending 32-bit writes.
+- The RV64 build passed 69 CLI runs and the core suite. Optional process-level QEMU and GNU assembler checks were skipped by that invocation. Both pinned 76-fixture instruction suites, 41 native block-exit runs, 95 upstream architectural signatures and both compiled C fixtures passed separately.
+- The checkpoint precedes AArch64 enablement.
+
+## v0.2 dual-architecture checkpoint
+
+- Added AArch64 ELF and a freestanding integer frontend. A64 and RV64 share
+  typed execution, native guarded memory, cache, instruction budgets, fault
+  dispatch and instrumentation. The Linux ABI is bounded to write and exit.
+  Base update and paired memory operations, NZCV-dependent operations and
+  multiply/divide currently use portable fallback.
+- Both pinned QEMU models passed the step and native-exit comparisons. RV64
+  architectural signatures and regressions passed. Two shared C programs
+  matched Python and QEMU under both architecture profiles and all three
+  backends. Main remaining performance limits are A64 fallback frequency and
+  a measured RV64 native graph slowdown relative to the tag.
+- Restored the previous 80-byte fetch record by compacting explicit IR
+  metadata after an interpreter slowdown was observed. See BENCHMARKS.md
+  for the interleaved before/after measurements.
+- The compacted build passed the optimized and ASan/UBSan suites and produced
+  byte-identical host binaries in two build directories. Final differential
+  runs passed 24 A64 cases, 76 native RV64 fixtures and 41 RV64 block-exit cases.
+
+## v0.2 native AArch64 conditions and indexed memory
+
+- Recovered and pushed the initial dual-architecture checkpoint as
+  `747d4d5`. Its hosted regression, sanitizer and pinned-QEMU workflow passed.
+- Lowered flag-producing ALU operations, NZCV branches and selects, register
+  bit tests, and guarded indexed single-register loads/stores. Shared IR
+  defines NZCV condition evaluation and effective address sampling; generated
+  code preserves the per-instruction alignment, bounds and retirement rules.
+- Pinned A64 lockstep passed 31 cases and 131 multi-instruction native exits.
+  RV64 maintained 95 architectural signatures, 76 native instruction cases,
+  and 41 block-exit cases. Both compiled workloads retained their RV64 and
+  A64 oracle results.
+- Compared with `747d4d5`, A64 native coverage reached 97.2% for the graph and
+  81.4% for the kernel workload, yielding 3.60× and 1.68× median speedups,
+  respectively. Writeback and paired memory remain portable fallback.
+
+## v0.2 native AArch64 writeback and pairs
+
+- Native lowering implements single-register pre/post-index writeback and
+  W/X pairs when both elements fit in a checked region. Baseline A64 STP
+  uses ordered element writes. The portable path preserves a successful
+  first store if the second faults, and both pair forms skip register
+  writeback on failure.
+- Pinned Cortex-A57 QEMU passed 37 cases, 143 multi-instruction exits,
+  five native guards and nine faults. Regressions and ASan/UBSan passed.
+  Both compiled workloads matched the previous oracle outputs.
+- Pairs outside one native region fall back to checked element accesses.
+  RV64 native performance and Linux process startup are the next tasks.
+
+## v0.2 native block dispatch performance
+
+- The AArch64 native memory checkpoint `f7e613c` passed hosted CI.
+- Profiling counted 6.18 million RV64 graph native block calls, 31
+  translations and no guard misses. Native dispatch now calls the generated
+  leaf inline and uses precomputed memory retirement counts on full exits.
+- The RV64 graph median fell from 51.13 to 34.84 ms on five interleaved
+  samples. The rebuilt v0.1 tag measured 45.20 ms. The A64 graph median
+  fell from 47.11 to 35.83 ms. See BENCHMARKS.md for all workloads.
+- Pinned QEMU block and step regressions preserved exit state and
+  retirement counts. The Linux process compatibility milestone follows.
+
+## v0.2 bounded Linux process compatibility
+
+- The dispatch checkpoint `dc7080e` passed hosted CI.
+- Added an opt-in process ABI with initial argc, argv, envp and auxv,
+  AArch64 TPIDR_EL0, immutable named inputs, checked fd operations, a bounded
+  heap and anonymous data mappings. Mapping changes discard cached native
+  backing pointers before the next block.
+- Both static sbase 0.1 cat builds used musl 1.2.5 startup and matched
+  pinned QEMU on binary copy, repeated opens, a missing file and exit status.
+  The builds use a diagnostic adapter and scalar AArch64 memcpy/memset.
+  An unstaged host file was inaccessible from the guest.
+- The optimized and ASan/UBSan suites passed, including the application
+  demo. QEMU verified 40 AArch64 state cases, 76 RV64 instruction cases
+  and 41 RV64 native block cases. All 95 selected signatures and both
+  compiled workload oracles matched.
+- The workspace occupied about 983 MiB. A full libc application with stock
+  diagnostics, static TLS segments or general file APIs is still outside
+  the demonstrated profile.
+
+## v0.2 static TLS startup
+
+- The bounded Linux process checkpoint `62022b0` passed hosted CI.
+- Both musl fixtures initially failed at the loader's `PT_TLS` rejection.
+  The process loader now validates the TLS template and lets guest musl
+  initialize the thread pointer and zero-filled tail.
+- Malformed template regressions and both cross-built TLS fixtures passed.
+  The next tests use the stock sbase diagnostics and allocation paths.
+
+## v0.2 standard musl utility paths
+
+- The static TLS checkpoint `de88e6f` passed hosted CI.
+- Original sbase 0.1 cat, cksum, wc and lexical sort matched pinned QEMU on
+  both targets and all backends. The musl probe passed calloc, realloc,
+  free and formatted integer input and output. AArch64 uses generic musl
+  memory routines and supports D/Q ABI transfers.
+- Added checked vectored I/O, virtual descriptor seek and close, the
+  nonterminal ioctl result, RV64 Zalrsc, and AArch64 W/X exclusives,
+  conditional comparisons, RBIT, CLZ and EXTR.
+- Optimized and sanitizer regressions and the independent reservation
+  fixtures passed. AArch64 lockstep passed 44 cases, and RV64 passed 76
+  instruction comparisons, 41 native block comparisons and 95 signatures.
+- AArch64 sort -n stops at the compiler runtime's BTI hint. BusyBox
+  allocator startup uses a fixed PROT_NONE guard in its own heap.
+
+## v0.2 minimal BusyBox and allocator guard
+
+- The standard musl checkpoint `c8cef6e` passed hosted CI.
+- The pinned BusyBox 1.36.1 build matched QEMU on echo, cat and cksum
+  across both guests and all backends. The AArch64 build selects generic
+  musl memory routines. BTI and PACIASP/AUTIASP use the baseline hint
+  behavior, moving the AArch64 numeric sort blocker to FMOV.
+- The heap guard uses one fixed PROT_NONE page at the allocated heap base.
+  Native access excludes the guard even when the backing allocation stays
+  in place. Regression, sanitizer, QEMU app, and guard-fault checks passed.
+- On a 256-line sbase sort the original native cache translated 276,055
+  blocks on RV64 and 239,180 on AArch64 while visiting fewer than 850
+  distinct block starts per guest. The next change targets that churn.
+
+## v0.2 two-way native process cache
+
+- The BusyBox checkpoint `11cc66e` passed hosted CI.
+- Native Linux processes promote to a two-way table after 128 replacements.
+  The freestanding path keeps the compact table. A regression exercises
+  promotion, then changes heap permissions and revisits the cached load.
+- Recovered final optimized, ASan/UBSan, and pinned QEMU runs. Both sbase
+  and BusyBox matrices passed, together with static TLS, reservation,
+  guard-fault, instruction-budget and compiled computation fixtures.
+- In five interleaved sort samples, native medians fell from 1,365.75 to
+  41.80 ms on RV64 and from 1,265.03 to 46.74 ms on AArch64. RV64
+  freestanding graph time was 4% higher than `62022b0` in the same run.
+
+## v0.2 AArch64 numeric sort
+
+- The process cache checkpoint `a7a22d9` passed hosted CI.
+- Signed integer `sbase sort -n` now matches pinned QEMU on AArch64 and
+  RV64 across all backends. AArch64 gained scalar and lane bit moves,
+  vector ORR, FCMP/FCMPE and bounded FP environment access to run the
+  actual musl and libgcc path.
+- Pinned QEMU lockstep verified 47 cases, including vector results,
+  unordered comparisons, signed zero, subnormals, infinity and sticky
+  invalid-operation flags. Fractional parsing still reaches unsupported
+  vector initialization and arithmetic paths.
+
+## v0.2 stock musl memory routines
+
+- The numeric sort checkpoint `7fea7df` passed hosted CI.
+- Stock musl 1.2.5 memory routines now run on both guests. AArch64 uses
+  checked unaligned ordinary process accesses, D/Q vector pairs, byte
+  duplication, lane extraction and the no-DC-ZVA runtime path.
+- The four upstream sbase utilities and minimal BusyBox 1.36.1 echo, cat,
+  cksum and wc matched pinned QEMU on all backends. New probes cover
+  unaligned copies, full-page crossings and partial paired-store faults.
+- The optimized and ASan/UBSan checks passed. QEMU also verified 51
+  AArch64 cases, 76 RV64 instruction fixtures per tested backend, 41 RV64
+  native-block runs, and 95 adapted architectural signatures.
+- Stock lexical sort native medians were 42.87 ms on RV64 and 47.24 ms on
+  AArch64. The paired CPU-pinned graph and kernel results and raw sample
+  paths are in [BENCHMARKS.md](BENCHMARKS.md).
+
+## v0.2 mapped musl allocation growth
+
+- The stock-musl checkpoint `bf34f10` passed hosted CI.
+- Large-to-large musl `realloc` reached unsupported syscall 216 on both
+  guests. The bounded process profile now grows, shrinks and moves whole
+  tracked anonymous read/write mappings. It preserves payload bytes,
+  zero-fills growth and invalidates cached native windows on a change.
+- Both guest runtime probes and direct remap fixtures matched pinned QEMU
+  on all three backends. Regressions cover the relocated source fault,
+  retirement budget and reservations. Optimized and ASan/UBSan runs,
+  the selected signatures, independent lockstep, and the existing app
+  matrices passed. Address-hole reuse and wider mapping operations remain
+  outside the profile.
+
+## v0.2 AArch64 fractional numeric sorting
+
+- The mapped allocation checkpoint `95058d1` passed hosted CI.
+- Unmodified sbase `sort -n` matched pinned QEMU for integers, fractions,
+  scientific notation, hexadecimal, long decimal and subnormal inputs
+  on both guests across all three backends.
+- Added default-profile scalar FADD, FSUB, FMUL, SCVTF and UCVTF,
+  including fixed-point conversion, scalar/vector constants, D-lane SHL
+  and multiword ADC/SBC carry chains used by libgcc. Floating-point
+  arithmetic executes through checked fallback under the native backend.
+- The optimized and ASan/UBSan application suites passed. AArch64
+  lockstep covered 68 cases and 208 multi-instruction exits. RV64
+  instruction and block comparisons and the 95 adapted signatures passed.
+- Lexical sort remained within the previous native timing ranges. The
+  RV64 graph and combined kernel were 5% and 7% slower than `95058d1`
+  in the paired run. The workspace occupied about 1.5 GiB. See
+  [BENCHMARKS.md](BENCHMARKS.md) for raw sample paths and uncertainty.
+
+## v0.2 additional BusyBox applets
+
+- The fractional-sort checkpoint `271c8d5` passed hosted CI.
+- The pinned BusyBox configuration now exercises `head`, `tail` and
+  `grep` alongside the original applets. The added paths run with stock
+  musl and the existing bounded syscall policy.
+- Nine applet invocations per architecture matched pinned QEMU on all
+  backends in optimized and ASan/UBSan builds. The allocator guard fault
+  also matched. These comparisons remain part of the optional local
+  application suite.
+
+## Advanced applications · static Lua
+
+- The original Lua 5.4.9 CLI runs with stock musl on RV64 and AArch64.
+  The staged scripts cover recursion, tables, coroutines, numeric math,
+  strings, garbage collection and read-only inputs.
+- Added a deterministic realtime clock, guest-only SIGINT disposition
+  and signal masks. AArch64 gained the verified default-profile scalar
+  operations reached by Lua and musl. The new FP operations use checked
+  execution under the native backend.
+- Optimized regressions, Lua and BusyBox comparisons, 95 selected RV64
+  signatures, 79 AArch64 QEMU cases and the RV64 lockstep suites passed.
+
+## Advanced applications · SQLite in memory
+
+- The pinned upstream SQLite 3.53.4 library and C probe match QEMU on
+  both guests and all three backends for in-memory SQL and transactions.
+- AArch64 reached REV and scalar-lane SCVTF in the image. Added the
+  corresponding byte-reversal and signed/unsigned scalar conversions.
+  Optimized and ASan/UBSan probes passed, with 84 AArch64 lockstep cases.
+  The in-memory probe required no new syscalls.
+
+## Advanced applications · native dispatch
+
+- Matched graph profiles found identical translation and guard counts
+  across checkpoints. The native hot loop now carries the reservation
+  state across generated blocks and refreshes it in checked execution.
+- The pinned-CPU RV64 graph median fell from 39.10 to 33.68 ms against
+  `d8a89f5`. The new reservation-entry regression, application probes,
+  ASan/UBSan and pinned QEMU suites passed. Lua and SQLite are still
+  faster under portable blocks on the measured inputs.
+
+## v0.2.0-experimental release candidate
+
+- Froze implementation at `ec28af7`. The final checkpoint adds release
+  documentation only and reuses the verified sprint test and benchmark results.
+- The [candidate guide](docs/V0.2.md) records the compatibility matrix,
+  reproduction commands, implementation walkthrough, and next milestones.
+
+## v0.2.0-experimental final local acceptance
+
+- Corrected Linux-process `PT_PHDR` validation and added tests for both guests.
+- Optimized and ASan/UBSan regressions, cached application fixtures against
+  pinned QEMU, and byte-identical workspace builds passed. The final local
+  candidate includes the changelog and the owner's versioning policy.
+- Ready for separately approved integration and publication. Existing
+  stable refs and release tags were preserved.

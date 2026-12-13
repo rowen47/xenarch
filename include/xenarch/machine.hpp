@@ -1,7 +1,9 @@
 #pragma once
 
 #include "xenarch/fault.hpp"
+#include "xenarch/guest.hpp"
 #include "xenarch/memory.hpp"
+#include "xenarch/process.hpp"
 
 #include <array>
 #include <functional>
@@ -16,6 +18,10 @@ class Cpu {
 public:
     static constexpr std::uint8_t register_count = 32;
     std::uint64_t pc{};
+    std::uint64_t thread_pointer{};
+    std::uint8_t nzcv{}; // N, Z, C, V in the low four bits.
+    std::uint32_t fpsr{};
+    std::array<std::array<std::uint8_t, 16>, 32> vectors{};
 
     /// Out-of-range indices throw as host API errors. Writes to x0 are ignored.
     std::uint64_t reg(std::uint8_t index) const { return registers_.at(index); }
@@ -26,15 +32,16 @@ public:
 
 private:
     friend struct detail::NativeCode;
-    std::array<std::uint64_t, register_count> registers_{};
+    std::array<std::uint64_t, register_count + 1> registers_{};
 };
 
 struct Machine {
     Cpu cpu;
     Memory memory;
-    bool compressed{};
+    GuestProfile profile{GuestProfile::rv64im};
+    std::optional<LinuxProcess> process;
 
-    unsigned instruction_alignment() const { return compressed ? 2U : 4U; }
+    unsigned instruction_alignment() const { return frontend(profile).instruction_alignment; }
 };
 
 struct Output {

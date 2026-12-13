@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <iterator>
 #include <limits>
+#include <utility>
 
 namespace xenarch {
 
@@ -27,6 +28,63 @@ bool Memory::map(std::uint64_t base, std::uint64_t size, unsigned permissions,
     std::ranges::copy(initial, region.bytes.begin());
     regions_.emplace_hint(next, base, std::move(region));
     used_ += static_cast<std::size_t>(size);
+    ++mapping_generation_;
+    clear_reservation();
+    return true;
+}
+
+bool Memory::resize_data(std::uint64_t base, std::uint64_t size) {
+    return remap_data(base, base, size);
+}
+
+bool Memory::remap_data(std::uint64_t base, std::uint64_t destination, std::uint64_t size) {
+    const auto region = regions_.find(base);
+    if (region == regions_.end() || (size == 0 && base != destination) ||
+        (region->second.permissions & static_cast<unsigned>(Access::execute)) != 0) {
+        return false;
+    }
+    const auto prior_size = region->second.bytes.size();
+    if (base == destination && size == prior_size) return true;
+    if (size > capacity_ - (used_ - prior_size) ||
+        size > std::numeric_limits<std::uint64_t>::max() - destination) {
+        return false;
+    }
+    const auto next = base == destination ? std::next(region) : regions_.lower_bound(destination);
+    if (next != regions_.end() && size > next->first - destination) return false;
+    if (destination != base && next != regions_.begin()) {
+        const auto prior = std::prev(next);
+        if (destination - prior->first < prior->second.bytes.size()) return false;
+    }
+
+    if (size == 0) {
+        regions_.erase(region);
+    } else {
+        region->second.bytes.resize(static_cast<std::size_t>(size));
+        region->second.guard_prefix = std::min<std::size_t>(region->second.guard_prefix, size);
+        if (base != destination) {
+            auto moved = regions_.extract(region);
+            moved.key() = destination;
+            regions_.insert(std::move(moved));
+        }
+    }
+    used_ = used_ - prior_size + static_cast<std::size_t>(size);
+    ++mapping_generation_;
+    clear_reservation();
+    return true;
+}
+
+bool Memory::guard_data_prefix(std::uint64_t base, std::uint64_t size) {
+    const auto region = regions_.find(base);
+    if (region == regions_.end() || size == 0 || size > region->second.bytes.size() ||
+        (region->second.permissions & static_cast<unsigned>(Access::execute)) != 0) return false;
+    auto& data = region->second;
+    const auto prefix = static_cast<std::size_t>(size);
+    if (prefix < data.guard_prefix) return false;
+    if (prefix == data.guard_prefix) return true;
+    std::ranges::fill(std::span(data.bytes).first(prefix), std::uint8_t{});
+    data.guard_prefix = prefix;
+    ++mapping_generation_;
+    clear_reservation();
     return true;
 }
 
@@ -41,7 +99,7 @@ bool Memory::allows(std::uint64_t address, std::size_t size, Access access) cons
         }
         --region;
         const auto offset = address - region->first;
-        if (offset >= region->second.bytes.size() ||
+        if (offset >= region->second.bytes.size() || offset < region->second.guard_prefix ||
             (region->second.permissions & static_cast<unsigned>(access)) == 0) {
             return false;
         }
@@ -81,6 +139,8 @@ bool Memory::write(std::uint64_t address, std::span<const std::uint8_t> source) 
     if (!allows(address, source.size(), Access::write)) {
         return false;
     }
+    if (has_reservation() && !source.empty() && address < reservation_.address + reservation_.width &&
+        reservation_.address < address + source.size()) clear_reservation();
     while (!source.empty()) {
         auto region = std::prev(regions_.upper_bound(address));
         const std::span<std::uint8_t> bytes(region->second.bytes);

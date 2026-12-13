@@ -17,6 +17,7 @@
 
 - Keep the history meaningful and recoverable. Use `develop` as the integration branch and create a separate feature branch for major work. Treat the existing `master` and any future `main` as stable branches.
 - Commit each coherent, tested milestone. Separate unrelated architecture changes, features, fixes, tests, and documentation when practical. Update the relevant documentation alongside implementation changes.
+- Prioritize implementation and correctness tests. Keep progress and compatibility records concise and avoid repeating research or documentation without new evidence. Preserve existing uncommitted work.
 - Never stage unrelated user modifications. Review the staged diff, run the relevant tests, and run both `git diff --check` and `git diff --cached --check` before committing.
 - Record actual results, remaining limitations, and any failed or skipped tests. A skip or failure is never a pass. Avoid artificial commits or splits made solely to inflate contribution counts.
 
@@ -39,6 +40,7 @@ ci(build): add automated Linux regression checks
 ## GitHub development
 
 - Push tested milestone commits to the designated development branch at private Xenarch `origin` with approval. Request execution-environment approval when required. Verify the destination before pushing.
+- Batch related verified local checkpoints into fewer pushes. Continue independent local work while hosted checks run, avoid prolonged polling, and check final hosted CI before concluding a major milestone.
 - Use fast-forward pushes only. Never force-push or rewrite published history. Ask before deleting remote branches or release tags. Preserve stable releases and their tags.
 - Keep credentials, personal files, downloaded toolchains, and unnecessary generated binaries out of Git and out of pushes. Never change repository visibility or access permissions.
 - Keep ordinary feature pushes off `main` and `master`. Explicit approval is required to merge a major development branch into the stable branch or create a published GitHub release.
@@ -53,3 +55,34 @@ ci(build): add automated Linux regression checks
 
 Report the branch and commit hash, implemented functionality, tests performed
 and their outcomes, known limitations, push status, and CI status when available.
+
+
+## Versioning and release policy
+
+Use Semantic Versioning and explicit experimental or prerelease labels where appropriate.
+
+- Patch version: bug fixes and minor corrections.
+- Minor version: significant new functionality.
+- Major version: incompatible changes to established public interfaces.
+
+Maintain feature branches, meaningful local commits and periodic GitHub pushes.
+
+At the completion of each substantial version milestone:
+
+1. Complete relevant implementation and verification.
+2. Update the README, compatibility matrix and changelog.
+3. Review limitations and security implications.
+4. Prepare a release candidate.
+5. Obtain project-owner approval.
+6. Integrate into the designated release branch.
+7. Create and push an annotated version tag.
+8. Create a GitHub release or prerelease.
+9. Begin the next version on a separate development branch.
+
+Never modify existing release tags or rewrite published history.
+
+Keep the repository private unless explicitly instructed otherwise.
+
+Prioritize implementation over repetitive Git operations, documentation and CI polling.
+
+Do not create releases merely to increase the version number.

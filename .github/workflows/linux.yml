@@ -39,6 +39,7 @@ jobs:
     timeout-minutes: 15
     env:
       QEMU_REFERENCE: build-tools/ci-qemu/usr/bin/qemu-riscv64
+      QEMU_AARCH64: build-tools/ci-qemu/usr/bin/qemu-aarch64
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
@@ -51,10 +52,14 @@ jobs:
             'https://snapshot.ubuntu.com/ubuntu/20261130T000000Z/pool/universe/q/qemu/qemu-user_8.2.2%2Bds-0ubuntu1.20_amd64.deb' \
             --output "$archive"
           printf '%s  %s\n' f55e603fcebde493eab0b54acd1103df038e99399761e5ae1d9fa8f03c0db9ff "$archive" | sha256sum --check
-          dpkg-deb --fsys-tarfile "$archive" | tar -x -C build-tools/ci-qemu ./usr/bin/qemu-riscv64
+          dpkg-deb --fsys-tarfile "$archive" | tar -x -C build-tools/ci-qemu ./usr/bin/qemu-riscv64 ./usr/bin/qemu-aarch64
       - name: Compare interpreter state with QEMU
         run: make -j2 lockstep CXX=g++-13 PYTHON=python3.12 QEMU_REFERENCE="$QEMU_REFERENCE" LOCKSTEP_ARGS='--seeds 32'
       - name: Compare native instruction state with QEMU
         run: make -j2 lockstep CXX=g++-13 PYTHON=python3.12 QEMU_REFERENCE="$QEMU_REFERENCE" LOCKSTEP_ARGS='--backend native --seeds 32'
       - name: Compare native block exits with QEMU
         run: make -j2 block-lockstep CXX=g++-13 PYTHON=python3.12 QEMU_REFERENCE="$QEMU_REFERENCE"
+      - name: Compare AArch64 instruction and native block state with QEMU
+        run: make -j2 aarch64-lockstep CXX=g++-13 PYTHON=python3.12 QEMU_AARCH64="$QEMU_AARCH64"
+      - name: Compare complete reservation sequences with QEMU
+        run: make -j2 atomic-reference CXX=g++-13 PYTHON=python3.12 QEMU_REFERENCE="$QEMU_REFERENCE" QEMU_AARCH64="$QEMU_AARCH64"

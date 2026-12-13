@@ -1,3 +1,5 @@
+#include "output.h"
+
 /* Freestanding shortest-path workload. The ring edge makes every vertex reachable. */
 enum { nodes = 96, fanout = 4, rounds = 256, infinity = 1000000 };
 
@@ -46,18 +48,7 @@ static void shortest_paths(unsigned source) {
     }
 }
 
-static long write_stdout(const char* buffer, unsigned long size) {
-    register long a0 __asm__("a0") = 1;
-    register const char* a1 __asm__("a1") = buffer;
-    register unsigned long a2 __asm__("a2") = size;
-    register long a7 __asm__("a7") = 64;
-    __asm__ volatile("ecall" : "+r"(a0) : "r"(a1), "r"(a2), "r"(a7) : "memory");
-    return a0;
-}
-
 int guest_main(void) {
-    static const char digits[] = "0123456789abcdef";
-    char output[17];
     unsigned long digest = 14695981039346656037UL;
     build_graph();
     for (unsigned round = 0; round < rounds; ++round) {
@@ -67,9 +58,5 @@ int guest_main(void) {
             digest *= 1099511628211UL;
         }
     }
-    for (unsigned i = 0; i < 16; ++i) {
-        output[i] = digits[(digest >> ((15 - i) * 4)) & 15];
-    }
-    output[16] = '\n';
-    return write_stdout(output, sizeof(output)) == (long)sizeof(output) ? 0 : 1;
+    return emit_digest(digest);
 }

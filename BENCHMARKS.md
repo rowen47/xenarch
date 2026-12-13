@@ -69,3 +69,247 @@ own measurements. QEMU was faster on all five measured workloads.
 
 To reproduce the baseline comparison, build `629ab68` in a separate directory
 inside this checkout and run `make benchmark-release 'BENCHMARK_ARGS=--baseline path/to/old/xenarch'`.
+
+## v0.2 dual-architecture checkpoint
+
+Median end-to-end wall time in milliseconds from five interleaved samples,
+with one warm-up per engine. Each row uses the same ELF and checks output
+against the Python oracle. The comparison rebuilt the experimental tag and
+this branch with the same GCC on the same host. QEMU numbers use the pinned
+8.2.2 Linux-user binaries. Small workload timings are sensitive to process
+startup and scheduling.
+
+| Workload | Guest | Interpreter | Portable blocks | Native | QEMU |
+| --- | --- | ---: | ---: | ---: | ---: |
+| Paths | RV64IMC v0.1 | 781.50 | 186.34 | 44.03 | 10.48 |
+| Paths | RV64IMC v0.2 | 771.69 | 174.10 | 49.79 | 10.48 |
+| Paths | AArch64 v0.2 | 733.19 | 178.93 | 170.52 | 12.72 |
+| Sort, matrix, recursive checksum | RV64IMC v0.1 | 76.51 | 18.09 | 8.06 | 4.27 |
+| Sort, matrix, recursive checksum | RV64IMC v0.2 | 70.38 | 16.84 | 7.03 | 4.27 |
+| Sort, matrix, recursive checksum | AArch64 v0.2 | 64.72 | 18.34 | 16.92 | 5.29 |
+
+Before packing the width, flag and address mode metadata, the RV64 fetch
+record grew from 80 to 88 bytes and the graph interpreter measured 877.50 ms.
+The final record is 80 bytes again. The final graph run still shows a 13%
+RV64 native median regression (49.14–52.88 ms versus 43.52–49.64 ms).
+Retirement and native memory coverage were unchanged for RV64. The remaining
+native timing difference has not been isolated.
+
+On AArch64, generated code accounted for 1,536,096 of 17,930,701 graph
+instructions (8.6%) and 429,632 of 1,369,214 kernel instructions (31.4%).
+Native memory handled 147,456 and 138,148 instructions respectively.
+These workloads frequently reach unsupported native flag or addressing
+operations. The shared interpreter handles those regions with checked
+memory and materialized CPU state.
+
+After building the tagged baseline and running `make multiarch-workloads`,
+reproduce with `PYTHONPATH=tests python3 tools/benchmark_multiarch.py build/xenarch PATH_TO_V01_XENARCH build-tools/qemu/usr/bin/qemu-riscv64 build-tools/qemu-arm/usr/bin/qemu-aarch64 build/multiarch-workloads`.
+Raw samples go to `build/multiarch-workloads/performance.json`.
+
+## Native AArch64 conditions and indexed memory
+
+A follow-up comparison interleaved five timed samples after one warm-up for
+the same AArch64 ELFs. Both builds used GCC 13.3 on the same machine.
+The baseline was the first AArch64 checkpoint, `747d4d5`. Results are median
+end-to-end wall times. Every sample was checked against the Python workload
+oracle.
+
+| AArch64 workload | Baseline native | Expanded native | Native retirements before → after |
+| --- | ---: | ---: | ---: |
+| Shortest paths | 170.34 ms | 47.30 ms | 1,536,096 → 17,435,630 of 17,930,701 |
+| Sort/matrix/recursive checksum | 20.13 ms | 11.95 ms | 429,632 → 1,114,648 of 1,369,214 |
+
+Coverage rose from 8.6% to 97.2% and from 31.4% to 81.4%, respectively. The
+new native memory retirement counts were 3,782,092 for paths and 274,322 for
+kernels. In the same interleaved comparison, the RV64IMC native graph median
+was 51.77 ms before and 51.33 ms after. That does not resolve the timing gap
+against the v0.1 tagged build reported above. Raw sample times for the
+follow-up comparison are in `build/multiarch-workloads/native-expanded.json`
+for this checkout.
+
+## Native block dispatch
+
+An instrumented RV64IMC graph run counted 6,184,441 native block calls,
+31 native compilation attempts, 244 fetches, and 330,208 portable
+instructions. It retired 3,845,204 generated memory instructions with no
+guard misses. The call counts point to hot dispatch overhead. Hardware
+counters were unavailable under the existing perf policy, and the gprof
+run yielded no timing samples for this short workload. Disassembly exposed
+an out-of-line wrapper and a software population count on successful memory
+blocks. Dispatch now invokes the generated leaf directly and counts a
+complete block's memory instructions at translation time. Guard exits still
+count only the retired prefix. Lowering, guest register mapping, cache
+indexing and guard predicates were unchanged in this experiment.
+
+Rebuilt v0.1 and current Xenarch with GCC 13.3 and ran five rotated samples
+after one warm-up, pinned to the same host logical CPU. The values below
+are median end-to-end milliseconds from checked output. Pinned QEMU 8.2.2
+ran the same guest ELF. The previous Xenarch native build is `f7e613c`.
+
+| Workload | Guest | Interpreter | Blocks | Native | Previous native | v0.1 native | QEMU |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Paths | RV64IMC | 767.26 | 178.28 | 34.84 | 51.13 | 45.20 | 10.54 |
+| Paths | AArch64 | 735.63 | 182.65 | 35.83 | 47.11 | — | 13.19 |
+| Sort/matrix/recursive checksum | RV64IMC | 69.58 | 17.68 | 5.05 | 5.92 | 5.84 | 3.49 |
+| Sort/matrix/recursive checksum | AArch64 | 60.23 | 17.27 | 6.69 | 7.47 | — | 4.25 |
+
+Current RV64 native graph samples spanned 34.65–35.75 ms, versus
+51.01–51.51 ms at `f7e613c` and 44.93–45.22 ms at the rebuilt v0.1 tag.
+The dispatch changes eliminate the previously observed graph regression
+in this run. This measures their combined effect on these workloads.
+The benchmark script accepts an optional final argument for the previous
+native executable and writes individual samples to
+`build/multiarch-workloads/performance.json`.
+
+The process ABI checkpoint repeated that comparison with the same affinity
+and sample count. The RV64 graph native median was 34.36 ms (34.16–35.82),
+versus 50.74 ms at `f7e613c`, 44.64 ms at the v0.1 tag and 10.13 ms in QEMU.
+The AArch64 graph measured 33.84 ms native (33.42–34.98), 46.39 ms at
+`f7e613c` and 12.94 ms in QEMU. Native kernel medians were 4.94 ms on RV64
+and 6.54 ms on AArch64. The workloads use the existing freestanding ABI.
+
+## Application cache investigation
+
+The first BusyBox checkpoint also measured sbase 0.1 lexical sort on 256
+fixed-seed lines through the standard musl process profile. Each backend
+used the same ELF and file bytes. Five CPU-pinned interleaved samples after
+one warm-up checked output against Python's sorted unique byte lines.
+Reported values are median wall time, including ELF loading and translation.
+
+| Guest | Interpreter | Blocks | Native | Pinned QEMU |
+| --- | ---: | ---: | ---: | ---: |
+| RV64 | 245.98 ms | 147.45 ms | 1,365.82 ms | 9.49 ms |
+| AArch64 | 207.33 ms | 122.21 ms | 1,258.39 ms | 10.83 ms |
+
+The native timings ranged from 1,363.92 to 1,374.47 ms on RV64 and
+1,248.02 to 1,281.43 ms on AArch64. A separate instrumented build counted
+276,055 translations for 837 distinct RV64 PCs and 239,180 for 780
+distinct AArch64 PCs. Replacing existing cache entries accounted for
+274,922 and 238,072 translations, respectively. The cache was recompiling
+hot code, despite 73.0% and 59.4% native instruction coverage. The
+freestanding graph medians in the same run were 35.42 ms (RV64) and
+34.22 ms (AArch64), compared with 34.44 and 33.86 ms at `62022b0`.
+
+## Two-way native process cache
+
+Native Linux processes start with the compact table and promote after 128
+replacements. The larger table has 1,024 sets with two entries each. A
+separate compact dispatch path keeps the layout check off the freestanding
+hot loop. The mapping-generation check clears both layouts before the next
+block. Separate instrumentation counted 1,813 translations for RV64 and
+1,828 for AArch64 on the same sort. Guard misses on AArch64 increased from
+55,065 to 74,046. The longer-lived translations still reroute mismatching
+memory windows through checked execution.
+
+| Guest | Interpreter | Blocks | Native at `11cc66e` | Native | Pinned QEMU |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| RV64 | 244.04 ms | 145.84 ms | 1,365.75 ms | 41.80 ms | 9.54 ms |
+| AArch64 | 205.91 ms | 122.02 ms | 1,265.03 ms | 46.74 ms | 10.88 ms |
+
+Five interleaved samples on the same pinned CPU gave native ranges of
+41.43–43.03 ms on RV64 and 46.33–46.89 ms on AArch64. Guest retirement was
+unchanged. The freestanding graph measured 35.91 versus 34.50 ms on RV64
+and 34.09 versus 34.01 ms on AArch64 against `62022b0`. The RV64 graph
+still improved on the v0.1 tag's 44.82 ms in the same run. Combined kernel
+medians were 4.97 versus 4.86 ms on RV64 and 6.69 versus 6.44 ms on
+AArch64. These are end-to-end wall times.
+
+Reproduce with `PYTHONPATH=tests taskset -c 8 python3 tools/benchmark_sbase.py
+build/xenarch build-tools/qemu/usr/bin/qemu-riscv64 build-tools/qemu-arm/usr/bin/qemu-aarch64
+build/runtime-app PATH_TO_PREVIOUS_XENARCH` after `make runtime-app`.
+Raw samples are stored in `build/runtime-app/sort-performance.json`.
+
+## Stock musl build and freestanding recheck
+
+Five rotated samples after warm-up on the same pinned CPU. Times are
+end-to-end milliseconds including startup and translation. The lexical
+sort now uses stock musl on both guests, including AArch64 SIMD memory
+routines, so the earlier generic AArch64 build is a separate data point.
+QEMU 8.2.2 and all Xenarch backends ran identical binaries for each row.
+
+| Workload | Guest | Interpreter | Blocks | Native | Native at `62022b0` | v0.1 native | QEMU |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| sbase lexical sort | RV64 | 244.36 | 147.00 | 42.87 | — | — | 9.30 |
+| sbase lexical sort | AArch64 | 197.84 | 131.37 | 47.24 | — | — | 10.73 |
+| Paths | RV64 | 768.31 | 180.07 | 36.52 | 34.41 | 44.80 | 10.39 |
+| Paths | AArch64 | 739.80 | 193.10 | 34.03 | 34.38 | — | 13.21 |
+| Sort/matrix/recursive checksum | RV64 | 69.32 | 17.93 | 5.17 | 4.97 | 5.85 | 3.62 |
+| Sort/matrix/recursive checksum | AArch64 | 61.16 | 17.99 | 7.02 | 6.60 | — | 4.37 |
+
+Native sort samples ranged from 42.66–42.89 ms on RV64 and 47.00–47.62
+ms on AArch64. AArch64 retired 55.0% of sort instructions in generated code
+and counted 84,995 guards taking the checked path. RV64 retired 72.9% in
+generated code. The RV64 graph measured 6% slower than `62022b0`, with
+ranges of 36.08–36.58 ms and 34.19–35.06 ms respectively. The AArch64 kernel
+measured 6% slower with ranges of 6.76–7.12 ms and 6.49–6.76 ms. These
+samples do not isolate the source of either difference. Raw freestanding
+samples are in `build/multiarch-workloads/performance.json`.
+
+## Fractional numeric compatibility checkpoint
+
+Repeated lexical sort and both freestanding workload families with the
+same CPU affinity, five rotated samples, checked output and pinned QEMU
+8.2.2. Both Xenarch versions used the same guest binaries. Native at
+`95058d1` is from a fresh build of that commit. Values are median wall-clock
+milliseconds including startup, ELF loading and translation.
+
+| Workload | Guest | Interpreter | Blocks | Native | Native at `95058d1` | v0.1 native | QEMU |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| sbase lexical sort | RV64 | 243.69 | 148.55 | 43.08 | 43.42 | — | 9.47 |
+| sbase lexical sort | AArch64 | 203.53 | 130.94 | 47.57 | 48.47 | — | 10.83 |
+| Paths | RV64 | 784.12 | 196.30 | 40.27 | 38.26 | 46.65 | 10.60 |
+| Paths | AArch64 | 751.64 | 191.33 | 34.40 | 33.79 | — | 13.29 |
+| Sort/matrix/recursive checksum | RV64 | 69.38 | 17.38 | 5.43 | 5.09 | 5.74 | 3.56 |
+| Sort/matrix/recursive checksum | AArch64 | 61.58 | 17.43 | 7.02 | 6.69 | — | 4.16 |
+
+Native lexical sort ranged from 42.76–45.85 ms on RV64 and 46.79–48.91 ms
+on AArch64. All backends preserved retirement counts. Native coverage,
+memory retirements and guard counters matched the prior native executable.
+RV64 graph medians were 5% slower than `95058d1` with overlapping ranges
+of 39.37–40.38 ms and 36.82–40.20 ms. RV64 kernel medians were 7% slower
+with ranges of 5.16–5.60 ms and 4.98–5.12 ms. This run does not isolate the
+cause. The two-way process cache improvement remains visible in lexical
+sort. The lexical timings do not measure the new floating-point fallback.
+
+## Advanced applications and native dispatch
+
+Matched `-O2 -g` builds ran the same guest executables on pinned CPU 8.
+Five interleaved samples after warm-up checked output and guest retirement
+counts. Times are end-to-end milliseconds including process startup, ELF
+loading and translation. The numeric Lua and SQLite inputs are the same
+controlled compatibility fixtures. The QEMU 8.2.2 binaries were pinned
+and checksum-verified. Raw samples are in
+`build/multiarch-workloads/advanced-sprint-final-performance.json`.
+
+| Workload | Guest | Interpreter | Blocks | Native | Native at `d8a89f5` | QEMU |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| Graph | RV64 | 770.89 | 182.10 | 33.68 | 39.10 | 10.28 |
+| Graph | AArch64 | 749.84 | 192.73 | 33.37 | 33.89 | 12.94 |
+| Combined kernels | RV64 | 69.56 | 17.90 | 4.89 | 5.16 | 3.41 |
+| Combined kernels | AArch64 | 61.16 | 18.04 | 6.79 | 6.76 | 4.08 |
+| Lua numeric | RV64 | 31.19 | 25.04 | 83.94 | — | 23.03 |
+| Lua numeric | AArch64 | 26.91 | 20.98 | 68.17 | — | 25.66 |
+| SQLite in memory | RV64 | 28.55 | 24.98 | 166.17 | — | 41.96 |
+| SQLite in memory | AArch64 | 24.53 | 21.75 | 145.39 | — | 47.73 |
+
+The RV64 graph native medians at `62022b0` and v0.1 were 34.90 and
+45.13 ms. The final build ranged from 32.87–40.18 ms versus 38.27–40.04 ms
+at `d8a89f5`. An isolated build of `3a42b4c` with only the dispatch change
+measured 32.91 ms versus 39.05 ms before it. The raw trial samples are in
+`build/multiarch-workloads/advanced-sprint-performance.json`.
+
+Hardware profiling was unavailable under the host's `perf_event_paranoid=4`
+policy. Separate instrumented builds of `62022b0`, `d8a89f5` and `3a42b4c`
+each counted 6,184,791 graph dispatches, 31 translations, no replacements,
+50,071 block entries into the portable path and zero memory guard misses.
+The `gprof` samples attributed 91–94% of sampled host text time to the
+dispatch function with native entry inlined. The samples omit generated
+machine code and do not resolve the cost of individual register transfers.
+The measured change carries reservation state across consecutive native
+exits and refreshes it after checked execution or an observer callback.
+
+Lua and SQLite were faster through portable blocks on these small cases.
+For example, an instrumented Lua run at `3a42b4c` translated 12,801 RV64
+and 10,918 AArch64 blocks. The final application runs counted roughly
+6,000–10,400 native guard exits per workload. Translation and guard costs
+in these processes merit separate investigation.

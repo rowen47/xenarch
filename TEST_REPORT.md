@@ -84,3 +84,233 @@ byte-identical for the host CLI and both guest ELFs. The SHA-256 digests were
 `311de29dd96797d50b5130e4aebfd2da90bf232f1ecdcbc274f3ab9b3a4d22f4` for the
 RV64IM guest and `60500c4e8ef6086a6b6b649b71410d0c94a6d3ab6d0efc546e9da68f3eee9a9c`
 for the RV64IMC guest.
+
+## v0.2 dual-architecture experimental checkpoint
+
+- RV64 retained the 72 CLI fixture runs, 95 upstream signatures, both
+  76-fixture pinned-QEMU step suites and 41 native block-exit comparisons.
+- A64 passed the independent Python arithmetic vectors and five fault cases
+  across all backends. Pinned QEMU passed 24 cases, 1,437 retirements,
+  80 multi-instruction native exits, five faults and one dynamic write guard
+  exit. Reference comparisons sampled PC, all 32 integer registers including
+  SP, NZCV and a 512-byte guest data region.
+- The graph and the sort/matrix/recursive checksum programs cross-compiled
+  for RV64IMC and AArch64. Both QEMU references and all Xenarch backends
+  agreed with the Python oracles. The results were `fa6c1b1522572930` and
+  `f1ed313522d13c25`, respectively.
+- ASan/UBSan covered the regression and compiled workload runs. Local leak
+  detection was disabled due to the sandbox. Debugger inspection of the
+  AArch64 vector fixture showed an emitted x86-64 leaf with register-slot
+  loads and stores, integer additions, and a materialized guest PC and
+  retirement count. This was in-memory code observed at execution.
+
+## Native AArch64 NZCV and indexed accesses
+
+- The 31-case pinned AArch64 comparison verified 1,504 retirements, 556
+  generated instructions, 183 generated memory accesses, 131
+  multi-instruction exits, two guard exits and six faults. Directed cases
+  cover fully native flag production and consumption, signed and unsigned
+  indices, SP-based indexed loads, and a changed index that faults on store.
+- The core tests verify that a naturally aligned SP-based access fails if SP
+  violates its 16-byte alignment requirement and that a faulting pair store
+  preserves both its writable half and the base register.
+- RV64 continued to pass 95 adapted architectural signatures, 76 native
+  instruction-lockstep cases, and 41 native block-exit comparisons. The 72
+  CLI cases and both dual-architecture compiled workloads passed.
+- The regression and dual-architecture workload suites also passed under
+  ASan/UBSan with local leak detection disabled due to the sandbox.
+
+## AArch64 native writeback and paired memory
+
+Pinned Cortex-A57 QEMU passed 37 cases and 1,575 retirements, including
+623 generated instructions, 198 generated memory accesses and 143
+multi-instruction exits. The comparison observed five native guard exits
+and nine faults. The page-boundary cases compare the visible first STP
+store, unchanged LDP destination registers, base writeback and the faulting
+PC. Xenarch also checks the failing element's address. The local core,
+CLI and ASan/UBSan regressions passed. Local leak detection and RV64 CLI
+tool discovery checks were skipped in those invocations. Separate runs
+passed both dual-architecture C workloads against pinned QEMU.
+
+## Bounded Linux process profile
+
+- The core suite passed 40,067 assertions each for interpreter and blocks
+  and 40,073 for native. New tests inspect stack words and guest strings on
+  both profiles, input flags and file offsets, read faults, heap growth and
+  shrink, mapping permissions, and a native revisit after heap unmapping.
+- Pinned QEMU passed 40 AArch64 cases, including 146 multi-instruction
+  native exits and nine faults. MRS/MSR of TPIDR_EL0 is observed through
+  general-register results, with a discarded read and a write from XZR.
+  RV64 passed 76 instruction cases, 41 native block comparisons and 95
+  selected architectural signatures.
+- The 72 CLI runs, 10 process-level QEMU comparisons and both C workload
+  oracles passed. The static sbase cat builds matched QEMU on output and
+  status in both input scenarios, and Xenarch rejected an unstaged host
+  file. Both the core and static app suites passed under ASan/UBSan.
+  Local leak detection was disabled due to the sandbox.
+
+## Static TLS
+
+The loader tests accept a mapped template with an unbacked zero-fill tail
+and reject malformed sizes, alignment and file mappings. The cross-built
+musl fixture tests initialized data, a 64-byte-aligned zero-filled array,
+mutation, and exit on RV64 and AArch64. Its TLS allocation uses anonymous
+`mmap`. Both fixtures matched pinned QEMU and all three Xenarch backends
+via `make static-app`.
+
+## Standard musl utility paths
+
+- Pinned QEMU matched the four upstream utilities and the musl runtime
+  probe on both architectures. The probe exercises allocation, a 192 KiB
+  reallocation, deallocation, and integer formatted file input and output.
+  Tests compare stdout, stderr, and exit status on all three backends.
+- The 44 AArch64 debugger cases include 150 multi-instruction exits and
+  10 faults. They cover register and immediate conditional compare, bit
+  transforms, extract boundaries and D/Q transfer results. Complete
+  reservation sequences are checked outside debugger single-step because
+  QEMU AArch64 clears the monitor at a single-step boundary.
+- RV64 passed 76 instruction cases, 41 native exit runs, and 95 adapted
+  signatures. Regressions passed in optimized and ASan/UBSan builds.
+  The local sanitizer commands disabled leak detection.
+
+## BusyBox and the mallocng guard page
+
+The minimal BusyBox 1.36.1 build matched QEMU for echo, binary cat and
+cksum on both guests and all backends. Musl's single fixed PROT_NONE heap
+page passed end-to-end checks for adjacent access and the expected fault.
+The core suite checks that modifying permissions invalidates an already
+translated heap access. Optimized and ASan/UBSan runs passed. A deliberate
+stock AArch64 build stopped at the first SIMD instruction in musl memset.
+The AArch64 lockstep suite compared 44 cases, 1,651 retirements and
+151 multi-instruction exits, including baseline BTI and PAuth hint behavior.
+
+## Two-way native process cache
+
+Optimized and ASan/UBSan suites passed, including the collision and heap
+permission regression, static TLS, both application matrices, and the
+independent reservation and guard-fault probes. Local leak detection was
+disabled. Pinned QEMU passed 44 AArch64 cases, 76 RV64 instruction cases
+on both the interpreter and native backends, and 41 RV64 native block runs.
+The 72 CLI runs, 95 adapted signatures and both compiled workloads passed.
+
+## AArch64 numeric sort
+
+The original sbase numeric sort matched QEMU for the signed integer file on
+both targets. AArch64 stepped through 47 cases and verified 155 multi-step
+native exits. The scalar FP fixture exposes vector values through checked
+stores and cumulative FPSR through register moves. It covers quiet and
+signaling NaNs, signed zero, subnormals, infinity, and both scalar widths.
+
+## Stock musl memory routines
+
+- Optimized and ASan/UBSan runs passed 40,224 assertions each on the
+  interpreter and portable blocks and 40,232 on native. Both builds
+  passed 72 CLI fixtures and 10 QEMU exit/output comparisons. Local leak
+  detection was disabled.
+- All four unmodified sbase utilities and the musl runtime probe passed
+  on both guests and all three backends. The stock libc memory probe
+  checks `memset` and `memcpy` for 26 sizes at 16 alignments with boundary
+  sentinels, including page crossings. The four selected BusyBox applets
+  and the expected allocator guard fault matched QEMU on both guests.
+- AArch64 lockstep passed 51 cases with 1,754 retirements, 159
+  multi-instruction exits, five guard exits and 11 faults, including
+  first-element visibility on a faulting second paired store. The core
+  suite checks destination and base preservation on a faulting paired
+  load. RV64 lockstep passed 76 instruction fixtures each on the
+  interpreter and native backends, and 41 native block runs. The 95
+  adapted architectural signatures and both compiled workloads passed.
+  The independent reservation sequences passed on both guests.
+
+## Whole anonymous mapping resize and relocation
+
+- A second musl `realloc` grew an existing mapped allocation from 192
+  KiB to 384 KiB. Pinned QEMU traced syscall 216 on both targets. Xenarch
+  previously stopped at that syscall. The updated fixture checks payload
+  preservation, deallocation, formatted output and exit status.
+- The direct guest fixture verifies failed resizing preserves bytes and
+  that shrinking and regrowing clears the truncated pages. Pinned QEMU
+  RV64 reported `ENOMEM` for zero requested size. Xenarch's bounded
+  profile returns `EINVAL` for that input. The cross-engine test compares
+  failure and unchanged memory, and the core test checks the exact local
+  error policy.
+- Core tests force relocation with adjacent mappings. They cover
+  permissions, accounting, invalid arguments, invalidation and preserved
+  data, plus a repeat native access to the unmapped old address at the
+  same guest PC. Optimized and ASan/UBSan runs passed 40,351 assertions
+  each on the interpreter and portable blocks and 40,360 on native.
+
+## Fractional numeric sorting
+
+- The original sbase utility matched pinned QEMU on signed integers,
+  fractional and exponential values, hexadecimal values, long decimal
+  strings and subnormals in optimized and ASan/UBSan builds. Local leak
+  detection was disabled. All three backends and both guests passed.
+- AArch64 compared 68 pinned QEMU cases, 3,530 retirements, 208 multi-step
+  native exits, five guards and 12 faults. Independent vectors cover byte
+  mask constants, scalar upper-lane clearing, carry and borrow, inexact
+  rounding, exact and tiny-before-rounding subnormals, signed zero,
+  overflow, signaling-NaN priority, cancellation, and scaled conversion
+  validity. Generated tests compare result bytes and cumulative FPSR.
+  A separate native CLI run used `floating_generated` with seeds
+  `0x7210`–`0x728f` at each width. All 4,096 result/FPSR pairs matched QEMU.
+- RV64 retained 76 instruction comparisons per tested backend, 41
+  native block cases and 95 adapted architectural signatures. Both
+  compiled workload oracles, reservation sequences and existing applet
+  scenarios passed.
+
+## Additional BusyBox applets
+
+The expanded BusyBox 1.36.1 build matched pinned QEMU on stdout, stderr
+and status for nine scenarios on RV64 and AArch64, across all backends in
+optimized and ASan/UBSan builds. The new cases cover first and last lines,
+line-numbered basic regex matches, no match, and malformed regex syntax.
+The allocator guard fault comparison also passed on both guests.
+
+## Static Lua 5.4.9
+
+- `make lua-app` passed for both guests and all three backends in optimized
+  and ASan/UBSan builds. It compares the CLI, staged scripts, formatted
+  numeric output, nonzero exit status, and signal-state probes against
+  pinned QEMU and checked expectations. The local ASan run disabled leak
+  detection. Separate Xenarch-only cases verify the file and subprocess
+  restrictions without running those denial probes under QEMU.
+- AArch64 lockstep passed 79 cases, 4,836 retirements, and 234 multi-step
+  native exits. The new vectors include division exceptional results,
+  subnormal and halfway rounding, signed zero, fused cancellation and
+  NaN priority, saturation after conversion, and conditional FP compare.
+- RV64 lockstep passed 76 fixtures per tested backend and 41 native block
+  runs. All 95 selected architectural signatures, both compiled workload
+  oracles, 72 CLI fixtures, and the existing utility regressions passed.
+
+## SQLite in-memory SQL
+
+`make sqlite-app` matched pinned QEMU stdout, stderr and exit status on
+both guests in optimized and ASan/UBSan builds, across all backends. A64
+lockstep passed 84 cases and 243 multi-instruction exits, including REV16,
+REV32, REV, the unallocated W variant, and both widths of SIMD-lane SCVTF
+and UCVTF. The LLVM fixture and 72 CLI and 10 QEMU process comparisons
+passed again. The local sanitizer run disabled leak detection.
+
+## v0.2 final local acceptance
+
+The Linux-process loader now validates declared program-header metadata
+independently of TLS. RV64 and AArch64 regressions verify correct
+declarations, incorrect offsets, sizes and addresses, duplicate and late
+declarations, and a valid image with multiple readable table mappings.
+The freestanding load path and instruction execution are unchanged.
+[ELF program-header specification](https://gabi.xinuos.com/elf/08-pheader.html)
+
+- Optimized and ASan/UBSan core/CLI suites passed with 40,483 assertions
+  each on the interpreter and portable-block runners and 40,492 on native.
+  Each suite ran 72 CLI fixtures, 10 QEMU process comparisons and 13 AArch64
+  fault cases. Local LeakSanitizer was disabled.
+- Previously built graph and kernel workloads, sbase utilities, all seven
+  BusyBox applets, Lua scenarios and SQLite matched pinned QEMU again on
+  RV64 and AArch64 across all three backends.
+- Two independent workspace build directories produced byte-identical
+  CLI binaries. The final SHA-256 was
+  `da4ffc14034afc3cc676b93bd1f45b58b855c34cddccca11e7ca5e0c3d22d57d`.
+- The unchanged instruction and block paths reuse the baseline QEMU
+  lockstep and 95 architectural signature results. Benchmarks also use
+  baseline measurements. Hosted CI for this local candidate is pending
+  the separately authorized push.

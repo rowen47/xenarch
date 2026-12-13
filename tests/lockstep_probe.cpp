@@ -20,11 +20,14 @@ void state(const xenarch::Machine& machine, std::uint64_t address, std::size_t s
     std::vector<std::uint8_t> bytes(size);
     if (!machine.memory.read(address, bytes)) throw std::runtime_error("bad observation region");
     std::cout << "\"pc\":" << machine.cpu.pc << ",\"registers\":[";
+    const bool arm = machine.profile == xenarch::GuestProfile::aarch64;
     for (std::uint8_t index = 0; index < xenarch::Cpu::register_count; ++index) {
         if (index != 0) std::cout << ',';
-        std::cout << machine.cpu.reg(index);
+        std::cout << machine.cpu.reg(static_cast<std::uint8_t>(index + arm));
     }
-    std::cout << "],\"memory\":";
+    std::cout << ']';
+    if (arm) std::cout << ",\"nzcv\":" << unsigned{machine.cpu.nzcv};
+    std::cout << ",\"memory\":";
     hex_bytes(bytes);
 }
 

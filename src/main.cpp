@@ -5,6 +5,7 @@
 #include <fstream>
 #include <iostream>
 #include <string_view>
+#include <utility>
 
 namespace {
 
@@ -15,8 +16,21 @@ bool number(std::string_view text, std::uint64_t& value) {
 }
 
 void usage(std::ostream& output) {
-    output << "Usage: xenarch [--backend interpreter|blocks|native] [--trace] [--stats] [--max-instructions N] "
-              "[--max-output N] ELF\n";
+    output << "Usage: xenarch [--backend interpreter|blocks|native] [--trace] [--stats]\n"
+              "               [--max-instructions N] [--max-output N]\n"
+              "               [--linux [--env NAME=VALUE] [--file GUEST HOST]] ELF [ARG ...]\n";
+}
+
+std::optional<std::vector<std::uint8_t>> read_file(const char* path, std::size_t limit) {
+    std::error_code error;
+    if (!std::filesystem::is_regular_file(path, error)) return {};
+    const auto size = std::filesystem::file_size(path, error);
+    if (error || size > limit) return {};
+    std::vector<std::uint8_t> bytes(static_cast<std::size_t>(size));
+    std::ifstream input(path, std::ios::binary);
+    if (!input || (size != 0 && !input.read(reinterpret_cast<char*>(bytes.data()),
+                                             static_cast<std::streamsize>(size)))) return {};
+    return bytes;
 }
 
 int main_run(int argc, char** argv) {
@@ -24,14 +38,36 @@ int main_run(int argc, char** argv) {
     const char* image_path = nullptr;
     bool stats = false;
     bool positional = false;
+    bool linux_process = false;
+    xenarch::ProcessConfig process;
+    std::vector<std::pair<const char*, const char*>> inputs;
     for (int index = 1; index < argc; ++index) {
         const std::string_view arg(argv[index]);
+        if (image_path && linux_process) {
+            process.arguments.emplace_back(arg);
+            continue;
+        }
         if (!positional && arg == "--help") {
             usage(std::cout);
             return 0;
         }
         if (!positional && arg == "--") {
             positional = true;
+        } else if (!positional && arg == "--linux") {
+            linux_process = true;
+        } else if (!positional && arg == "--env") {
+            if (++index == argc) {
+                usage(std::cerr);
+                return 125;
+            }
+            process.environment.emplace_back(argv[index]);
+        } else if (!positional && arg == "--file") {
+            if (argc - index < 3 || inputs.size() == xenarch::max_guest_files) {
+                usage(std::cerr);
+                return 125;
+            }
+            inputs.emplace_back(argv[index + 1], argv[index + 2]);
+            index += 2;
         } else if (!positional && arg == "--trace") {
             options.trace = &std::cerr;
         } else if (!positional && arg == "--backend") {
@@ -60,35 +96,36 @@ int main_run(int argc, char** argv) {
             else options.output_limit = static_cast<std::size_t>(value);
         } else if (!image_path && (positional || !arg.starts_with('-'))) {
             image_path = argv[index];
+            if (linux_process) process.arguments.push_back(std::filesystem::path(image_path).filename().string());
         } else {
             usage(std::cerr);
             return 125;
         }
     }
-    if (!image_path) {
+    if (!image_path || (!linux_process && (!process.environment.empty() || !inputs.empty())) ||
+        (linux_process && process.arguments.empty())) {
         usage(std::cerr);
         return 125;
     }
 
-    std::error_code error;
-    if (!std::filesystem::is_regular_file(image_path, error)) {
-        std::cerr << "xenarch: expected a regular ELF input file\n";
-        return 125;
-    }
-    const auto size = std::filesystem::file_size(image_path, error);
-    if (error || size > xenarch::max_image_size) {
-        std::cerr << "xenarch: cannot read file size or input exceeds image cap\n";
-        return 125;
-    }
-    std::vector<std::uint8_t> file(static_cast<std::size_t>(size));
-    std::ifstream input(image_path, std::ios::binary);
-    if (!input || (size != 0 && !input.read(reinterpret_cast<char*>(file.data()),
-                                             static_cast<std::streamsize>(size)))) {
-        std::cerr << "xenarch: cannot read ELF input\n";
+    const auto file = read_file(image_path, xenarch::max_image_size);
+    if (!file) {
+        std::cerr << "xenarch: cannot read regular ELF input within size cap\n";
         return 125;
     }
 
-    auto image = xenarch::load_elf(file);
+    std::size_t input_remaining = xenarch::max_guest_file_bytes;
+    for (const auto& [name, path] : inputs) {
+        auto bytes = read_file(path, input_remaining);
+        if (!bytes) {
+            std::cerr << "xenarch: cannot read regular guest input within size cap\n";
+            return 125;
+        }
+        input_remaining -= bytes->size();
+        process.files.push_back({name, std::move(*bytes)});
+    }
+
+    auto image = linux_process ? xenarch::load_elf(*file, std::move(process)) : xenarch::load_elf(*file);
     if (const auto* load_error = std::get_if<xenarch::LoadError>(&image)) {
         std::cerr << "xenarch: " << load_error->message << '\n';
         return 125;
