@@ -53,7 +53,7 @@ std::optional<Operation> compact_alu(std::uint16_t bits, std::uint64_t imm) {
             constexpr std::array ops{Alu::sub, Alu::bit_xor, Alu::bit_or, Alu::bit_and};
             return Integer{ops[subop], rd, rd, source};
         }
-        if (subop < 2) return Integer{subop == 0 ? Alu::sub : Alu::add, rd, rd, source, true};
+        if (subop < 2) return Integer{subop == 0 ? Alu::sub : Alu::add, rd, rd, source, ResultWidth::sign32};
         return {};
     }
     return {};
@@ -66,7 +66,7 @@ std::optional<Operation> quadrant_one(std::uint16_t bits, std::uint64_t funct3) 
     switch (funct3) {
     case 0: return Integer{Alu::add, rd, rd, signed_imm};
     case 1:
-        if (rd.index != 0) return Integer{Alu::add, rd, rd, signed_imm, true};
+        if (rd.index != 0) return Integer{Alu::add, rd, rd, signed_imm, ResultWidth::sign32};
         return {};
     case 2: return Integer{Alu::add, rd, zero, signed_imm};
     case 3:

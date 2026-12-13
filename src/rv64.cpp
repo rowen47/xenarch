@@ -37,11 +37,11 @@ std::optional<Operation> immediate(std::uint32_t bits, Reg rd, Reg rs1, bool wor
             return {};
         }
         const auto op = funct3 == 1 ? Alu::shl : upper == 0 ? Alu::shr : Alu::sar;
-        return Integer{op, rd, rs1, std::uint64_t{imm & ((1U << width) - 1)}, word};
+        return Integer{op, rd, rs1, std::uint64_t{imm & ((1U << width) - 1)}, word ? ResultWidth::sign32 : ResultWidth::bits64};
     }
     const auto op = alu_register(funct3, 0, word);
     if (!op) return {};
-    return Integer{*op, rd, rs1, sign_extend<12>(imm), word};
+    return Integer{*op, rd, rs1, sign_extend<12>(imm), word ? ResultWidth::sign32 : ResultWidth::bits64};
 }
 
 }
@@ -73,10 +73,10 @@ std::optional<ir::Operation> decode(std::uint32_t bits) {
                 MulDiv::multiply_high_unsigned, MulDiv::divide_signed, MulDiv::divide_unsigned,
                 MulDiv::remainder_signed, MulDiv::remainder_unsigned,
             };
-            return ProductQuotient{operations[funct3], rd, rs1, rs2, word};
+            return ProductQuotient{operations[funct3], rd, rs1, rs2, word ? ResultWidth::sign32 : ResultWidth::bits64};
         }
         const auto op = alu_register(funct3, funct7, word);
-        if (op) return Integer{*op, rd, rs1, rs2, word};
+        if (op) return Integer{*op, rd, rs1, rs2, word ? ResultWidth::sign32 : ResultWidth::bits64};
         return {};
     }
     case 0x03:
@@ -86,6 +86,14 @@ std::optional<ir::Operation> decode(std::uint32_t bits) {
         if (funct3 > 3) return {};
         return Store{rs2, rs1, sign_extend<12>(((bits >> 25) << 5) | rd.index),
                      static_cast<std::uint8_t>(1U << funct3)};
+    case 0x2f: {
+        if (funct3 != 2 && funct3 != 3) return {};
+        const auto operation = bits >> 27;
+        const auto size = static_cast<std::uint8_t>(1U << funct3);
+        if (operation == 2 && rs2.index == 0) return Exclusive{rd, rs1, rs2, size, true, size == 4};
+        if (operation == 3) return Exclusive{rd, rs1, rs2, size, false, false};
+        return {};
+    }
     case 0x63: {
         constexpr std::array conditions{
             Condition::equal, Condition::unequal, Condition::less, Condition::greater_equal,

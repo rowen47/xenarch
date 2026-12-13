@@ -25,6 +25,7 @@ test: $(BUILD)/xenarch $(BUILD)/core-tests
 	$(BUILD)/core-tests blocks
 	$(BUILD)/core-tests native
 	$(PYTHON) tests/integration.py $(BUILD)/xenarch $(BUILD)/fixtures
+	$(PYTHON) tests/aarch64_fixtures.py $(BUILD)/xenarch $(BUILD)/aarch64-fixtures
 
 SANITIZE_TARGETS ?= test
 
@@ -67,3 +68,41 @@ architectural: $(BUILD)/xenarch
 .PHONY: benchmark-release
 benchmark-release: freestanding $(BUILD)/fixtures/benchmark.elf
 	PYTHONPATH=tests $(PYTHON) tools/benchmark.py $(BUILD)/xenarch $(BUILD)/fixtures/benchmark.elf 		--qemu $(QEMU_REFERENCE) --c-guest $(BUILD)/freestanding $(BENCHMARK_ARGS)
+
+QEMU_AARCH64 ?= build-tools/qemu-arm/usr/bin/qemu-aarch64
+
+.PHONY: aarch64-lockstep
+aarch64-lockstep: $(BUILD)/lockstep-probe
+	$(PYTHON) tests/aarch64_lockstep.py $(BUILD)/lockstep-probe $(QEMU_AARCH64) $(BUILD)/aarch64-lockstep
+
+.PHONY: atomic-reference
+atomic-reference: $(BUILD)/xenarch
+	$(PYTHON) tests/atomic_reference.py $(BUILD)/xenarch $(QEMU_REFERENCE) $(QEMU_AARCH64) $(BUILD)/atomic-reference
+
+.PHONY: multiarch-workloads
+multiarch-workloads: $(BUILD)/xenarch
+	$(PYTHON) tests/multiarch_workloads.py $(BUILD)/xenarch $(QEMU_REFERENCE) $(QEMU_AARCH64) $(BUILD)/multiarch-workloads
+
+APP_ARCHIVES ?= build-tools/apps
+
+.PHONY: static-app
+static-app: $(BUILD)/xenarch
+	$(PYTHON) tests/static_app.py $(BUILD)/xenarch $(QEMU_REFERENCE) $(QEMU_AARCH64) $(APP_ARCHIVES) $(BUILD)/static-app
+
+RUNTIME_PACKAGES ?= build-tools/runtime
+
+.PHONY: runtime-app
+runtime-app: $(BUILD)/xenarch
+	$(PYTHON) tests/runtime_app.py $(BUILD)/xenarch $(QEMU_REFERENCE) $(QEMU_AARCH64) $(APP_ARCHIVES) $(RUNTIME_PACKAGES) $(BUILD)/runtime-app
+
+.PHONY: busybox-app
+busybox-app: runtime-app
+	$(PYTHON) tests/busybox_app.py $(BUILD)/xenarch $(QEMU_REFERENCE) $(QEMU_AARCH64) $(BUILD)/runtime-app $(RUNTIME_PACKAGES) $(BUILD)/busybox-app $(BUSYBOX_ARGS)
+
+.PHONY: lua-app
+lua-app: $(BUILD)/xenarch
+	$(PYTHON) tests/lua_app.py $(BUILD)/xenarch $(QEMU_REFERENCE) $(QEMU_AARCH64) $(APP_ARCHIVES) $(RUNTIME_PACKAGES) $(BUILD)/lua-app
+
+.PHONY: sqlite-app
+sqlite-app: $(BUILD)/xenarch
+	$(PYTHON) tests/sqlite_app.py $(BUILD)/xenarch $(QEMU_REFERENCE) $(QEMU_AARCH64) $(APP_ARCHIVES) $(RUNTIME_PACKAGES) $(BUILD)/sqlite-app

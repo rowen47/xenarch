@@ -1,6 +1,6 @@
-# Xenarch
+# Xenarch v0.2.0-experimental release candidate
 
-Xenarch runs controlled, freestanding RV64IM and RV64IMC Linux-style ELF executables on an x86-64 Linux host. It includes a step interpreter and a portable translator that caches blocks of decoded operations. On Linux x86-64, an opt-in native backend emits host machine code for
+Xenarch runs controlled RV64IM, RV64IMC, and a bounded AArch64 ELF profile on an x86-64 Linux host. It includes a step interpreter and a portable translator that caches blocks of decoded operations. On Linux x86-64, an opt-in native backend emits host machine code for
 register operations, direct control flow and guarded loads and stores. All three
 share the same guest fault and syscall paths.
 
@@ -20,19 +20,28 @@ The hello fixture prints `hello from RV64I` and exits with status 42. Tracing an
 
 `make sanitize` builds with AddressSanitizer and UndefinedBehaviorSanitizer. On hosts where LeakSanitizer cannot attach, use `ASAN_OPTIONS=detect_leaks=0 make sanitize`. `make test` uses QEMU user-mode, RISC-V GNU binutils and LLVM MC when available. It reports any skips. `make benchmark` compares the three backends on controlled counting, integer mix and load/store loops.
 
+The opt-in `--linux` process profile provides a startup stack, static TLS,
+explicit arguments and environment, bounded memory mappings, and read-only
+staged inputs. The verified application matrix covers four original sbase
+utilities, including numeric sort with stock musl, and seven applets from
+a minimal static BusyBox build on both architectures. It also runs tested
+paths in upstream Lua 5.4.9 and the SQLite 3.53.4 in-memory library. [Process ABI](ABI_SUPPORT.md) · [Application matrix](docs/STATIC_APP.md)
+
 ## Experimental release
 
-The [release notes and reproduction instructions](RELEASE.md) describe the
-supported execution profiles, optional toolchain, pinned reference corpus,
-cross-compiled C workload and the benchmark commands. The release exercises
-selected upstream architectural tests through a QEMU signature comparison.
-See the [test report](TEST_REPORT.md) for coverage and exclusions.
+Start with the [v0.2 release candidate guide](docs/V0.2.md) for the
+compatibility matrix, dual-architecture demos, static Lua and SQLite,
+and a walkthrough of the execution engine. The [v0.1 release notes](RELEASE.md)
+retain the original baseline and toolchain setup.
 
 ## Project references
 
+- [Changelog](CHANGELOG.md)
 - [Architecture and contracts](ARCHITECTURE.md)
-- [ISA and syscall support](ISA_SUPPORT.md)
+- [ISA support](ISA_SUPPORT.md) and [ABI support](ABI_SUPPORT.md)
+- [Shared IR](docs/IR.md), [frontend guide](docs/FRONTEND.md), and [host backend guide](docs/HOST_BACKEND.md)
 - [Threat model](SECURITY.md) and [known limitations](KNOWN_LIMITATIONS.md)
+- [Continuous integration](docs/CI.md)
 - [Requirements](REQUIREMENTS.md), [test report](TEST_REPORT.md), and [benchmarks](BENCHMARKS.md)
 - [Prior art](PRIOR_ART.md), [roadmap](ROADMAP.md), and [progress](PROGRESS.md)
 

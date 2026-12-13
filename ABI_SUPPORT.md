@@ -1,0 +1,55 @@
+# Supported Linux user-mode ABI
+
+| Profile | ELF | Stack slot | Syscall number | Arguments and result |
+| --- | --- | --- | --- | --- |
+| RV64IM / RV64IMC | RISC-V ELF64 LE soft-float ET_EXEC, optional RVC flag | x2 | x17 | x10–x15, result in x10 |
+| AArch64 integer subset | AArch64 ELF64 LE ET_EXEC, flags zero | SP | x8 | x0–x5, result in x0 |
+
+The default freestanding mode provides an empty aligned stack, `write` to
+fd 1/2, and `exit` / `exit_group`. RV64 uses ECALL and A64 uses SVC #0.
+
+## Opt-in static process profile
+
+`--linux` or `load_elf(file, ProcessConfig)` creates a process. Its aligned
+initial stack contains `argc`, null-terminated `argv` and `envp` tables,
+and auxv. The CLI supplies the executable basename as `argv[0]`, passes
+the arguments after the ELF, and copies only explicit `--env NAME=VALUE`
+settings. Each vector is capped at 256 strings, and the complete initial
+frame must fit in the 64 KiB stack. Auxv includes the mapped program header
+table, entry, 4 KiB page size, synthetic UID/GID 1000, zero hardware feature
+bits and a public deterministic 16-byte `AT_RANDOM` payload. The latter is
+for reproducible startup and carries no entropy guarantee. A declared
+`PT_PHDR` must precede load segments and match the program header table
+in the file and in readable guest memory. ELF GNU_RELRO
+metadata is accepted with the segment's original permissions.
+One static `PT_TLS` template is supported, with a maximum of 1 MiB and a
+power-of-two alignment up to 4 KiB. The loader validates the initialized
+bytes against the file-backed readable mapping. The guest C runtime builds
+the initial thread's TLS and zero-fills its uninitialized data. The runtime
+sets RV64 `tp` or AArch64 `TPIDR_EL0`.
+
+The AArch64 process profile allows unaligned ordinary integer and supported
+vector data transfers through checked guest memory. Exclusive accesses
+retain natural alignment and SP-based addressing retains the independent
+16-byte stack-pointer check.
+
+| Additional call | Policy |
+| --- | --- |
+| `openat` 56 | `AT_FDCWD` and read-only flags, including the guest's `O_LARGEFILE` and `O_CLOEXEC`. Exact matches against explicitly supplied guest names. |
+| `read` 63 and `close` 57 | Immutable input bytes and independent descriptor offsets. fd 0 yields EOF. Reads into invalid or read-only guest memory return EFAULT without advancing. |
+| `lseek` 62 | Signed offsets with SET, CUR and END on open staged files. Standard streams are nonseekable. |
+| `readv` 65 and `writev` 66 | At most 64 checked 16-byte guest vectors per call. Output is captured on fd 1/2 within the ordinary cap. A bad vector returns an error without a partially applied transfer. |
+| `ioctl` 29 | Open virtual descriptors report ENOTTY. This includes musl's terminal-size probe. |
+| `set_tid_address` 96 | Returns a fixed single-thread TID of 1 for runtime startup. |
+| `clock_gettime` 113 | `CLOCK_REALTIME` returns a deterministic 2000-01-01 UTC timestamp. Other clock IDs return `EINVAL`. |
+| `rt_sigaction` 134 and `rt_sigprocmask` 135 | Guest-local SIGINT disposition and 64-bit signal mask for the single guest thread. Supports `SA_RESTART` and the AArch64 restorer field. Guest buffers are checked. The engine supplies no signal delivery or signal-frame execution. |
+| `brk` 214 | Up to 1 MiB of page-rounded read/write heap after the image. Failure returns the existing break. |
+| `mmap` 222 and `munmap` 215 | Private anonymous mappings from one bounded 16 MiB address arena, with optional read/write permissions and whole-mapping removal. A fixed mapping is allowed solely to replace the first allocated heap page with a one-page `PROT_NONE` guard for musl mallocng. Executable and file-backed mappings are rejected. |
+| `mremap` 216 | Whole tracked anonymous read/write mappings only. The page-rounded sizes must be positive. Flags are zero or `MREMAP_MAYMOVE`. A move preserves the existing bytes, clears the original range and zero-fills newly mapped bytes. Mapping changes invalidate translations and reservations. The arena allocates increasing addresses and leaves reclaimed holes unused. |
+
+Up to 16 immutable named inputs can be preloaded, with 1 MiB total. Names
+are opaque and the guest cannot resolve them through the host filesystem.
+Unlisted syscall numbers still fault explicitly. Dynamic linking, threads,
+signal delivery, file metadata APIs and general libc compatibility are outside this
+profile. The verified musl profile runs four unmodified sbase utilities,
+including their original formatted diagnostics. [Application matrix](docs/STATIC_APP.md)
