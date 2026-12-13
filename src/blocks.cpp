@@ -29,13 +29,13 @@ bool ends_block(const FetchResult& entry) {
 
 /// Translation can discover later faults early. Only the executor publishes a
 /// fault, after prior instructions have retired and if the budget permits it.
-void translate(Block& block, Machine& machine, std::size_t native_limit) {
+void translate(Block& block, Machine& machine, const GuestFrontend& guest, std::size_t native_limit) {
     block.start = machine.cpu.pc;
     block.size = 0;
     block.native = {};
     auto pc = block.start;
     for (auto& entry : block.instructions) {
-        entry = fetch_instruction(machine, pc);
+        entry = fetch_instruction(machine, guest, pc);
         ++block.size;
         if (ends_block(entry)) break;
         pc += std::get<Instruction>(entry).length;
@@ -56,11 +56,12 @@ RunResult run_blocks(Machine& machine, const RunOptions& options) {
         ? static_cast<std::size_t>(std::min<std::uint64_t>(block_length, options.instruction_limit)) : 0;
     // Execution owns this cache. Guest stores cannot write executable regions.
     std::vector<Block> cache(cache_entries);
-    const unsigned cache_shift = machine.compressed ? 1U : 2U;
+    const auto& guest = frontend(machine.profile);
+    const unsigned cache_shift = guest.instruction_alignment == 2 ? 1U : 2U;
     while (result.retired < options.instruction_limit) {
         const auto key = machine.cpu.pc;
         auto& block = cache[(key >> cache_shift) % cache.size()];
-        if (block.size == 0 || block.start != key) translate(block, machine, native_limit);
+        if (block.size == 0 || block.start != key) translate(block, machine, guest, native_limit);
         std::size_t i{};
         if (block.native.instructions != 0 && block.native.instructions <= options.instruction_limit - result.retired) {
             i = block.native.execute(machine.cpu);
@@ -78,7 +79,7 @@ RunResult run_blocks(Machine& machine, const RunOptions& options) {
             }
         }
         for (; i < block.size && result.retired < options.instruction_limit; ++i) {
-            if (!execute(machine, block.instructions[i], options, output_used, result)) return result;
+            if (!execute(machine, block.instructions[i], guest.instruction_alignment, options, output_used, result)) return result;
         }
     }
     return result;

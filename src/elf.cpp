@@ -57,7 +57,7 @@ Image load_elf(std::span<const std::uint8_t> file) {
         return LoadError{"invalid program header table"};
     }
     Machine machine;
-    machine.compressed = (elf_flags & EF_RISCV_RVC) != 0;
+    machine.profile = (elf_flags & EF_RISCV_RVC) != 0 ? GuestProfile::rv64imc : GuestProfile::rv64im;
     const auto alignment = machine.instruction_alignment();
     if (entry % alignment != 0) return LoadError{"misaligned entry point"};
     bool entry_backed = false;
@@ -98,7 +98,7 @@ Image load_elf(std::span<const std::uint8_t> file) {
         }
         if ((flags & PF_X) != 0 && entry >= address && contains(filesz, entry - address, alignment)) {
             const auto instruction_offset = entry - address;
-            const bool short_entry = machine.compressed && (file[offset + instruction_offset] & 3) != 3;
+            const bool short_entry = alignment == 2 && (file[offset + instruction_offset] & 3) != 3;
             entry_backed = short_entry || contains(filesz, instruction_offset, 4);
         }
     }
@@ -107,7 +107,7 @@ Image load_elf(std::span<const std::uint8_t> file) {
         return LoadError{"stack overlaps an ELF segment or exceeds the memory cap"};
     }
     machine.cpu.pc = entry;
-    machine.cpu.set_reg(2, stack_top);
+    machine.cpu.set_reg(frontend(machine.profile).linux_registers.stack_pointer, stack_top);
     return machine;
 }
 

@@ -1,7 +1,6 @@
 #include "execution.hpp"
 
 #include "xenarch/bits.hpp"
-#include "xenarch/rv64.hpp"
 
 #include <bit>
 #include <iomanip>
@@ -40,6 +39,15 @@ std::uint64_t operand(const Cpu& cpu, const Operand& value) {
 
 std::int64_t signed_bits(std::uint64_t value) {
     return std::bit_cast<std::int64_t>(value);
+}
+
+std::uint64_t writeback(std::uint64_t value, ResultWidth width) {
+    switch (width) {
+    case ResultWidth::bits64: return value;
+    case ResultWidth::sign32: return sign_extend<32>(value);
+    case ResultWidth::zero32: return value & 0xffffffffU;
+    }
+    return value;
 }
 
 std::uint64_t integer(Alu op, std::uint64_t lhs, std::uint64_t rhs, bool word) {
@@ -133,19 +141,19 @@ std::optional<Fault> target_fault(std::uint64_t target, unsigned alignment) {
     return {};
 }
 
-std::optional<Fault> apply(Machine& machine, const Instruction& instruction,
+std::optional<Fault> apply(Machine& machine, const Instruction& instruction, unsigned alignment,
                            const RunOptions& options, std::size_t& output_used, RunResult& result) {
     auto& cpu = machine.cpu;
     auto next = cpu.pc + instruction.length;
     const auto fault = std::visit([&](const auto& op) -> std::optional<Fault> {
         using T = std::decay_t<decltype(op)>;
         if constexpr (std::is_same_v<T, Integer>) {
-            const auto value = integer(op.op, operand(cpu, op.left), operand(cpu, op.right), op.word);
-            cpu.set_reg(op.destination.index, op.word ? sign_extend<32>(value) : value);
+            const auto value = integer(op.op, operand(cpu, op.left), operand(cpu, op.right), is_32_bit(op.width));
+            cpu.set_reg(op.destination.index, writeback(value, op.width));
         } else if constexpr (std::is_same_v<T, ProductQuotient>) {
             const auto value = multiply_divide(op.op, cpu.reg(op.left.index),
-                                               cpu.reg(op.right.index), op.word);
-            cpu.set_reg(op.destination.index, op.word ? sign_extend<32>(value) : value);
+                                               cpu.reg(op.right.index), is_32_bit(op.width));
+            cpu.set_reg(op.destination.index, writeback(value, op.width));
         } else if constexpr (std::is_same_v<T, PcRelative>) {
             cpu.set_reg(op.destination.index, cpu.pc + op.offset);
         } else if constexpr (std::is_same_v<T, Load>) {
@@ -170,19 +178,19 @@ std::optional<Fault> apply(Machine& machine, const Instruction& instruction,
         } else if constexpr (std::is_same_v<T, Branch>) {
             if (taken(op.condition, cpu.reg(op.left.index), cpu.reg(op.right.index))) {
                 next = cpu.pc + op.offset;
-                return target_fault(next, machine.instruction_alignment());
+                return target_fault(next, alignment);
             }
         } else if constexpr (std::is_same_v<T, Jump>) {
             const auto base = op.base ? cpu.reg(op.base->index) : cpu.pc;
             const auto target = (base + op.offset) & op.target_mask;
-            if (const auto invalid = target_fault(target, machine.instruction_alignment())) return invalid;
+            if (const auto invalid = target_fault(target, alignment)) return invalid;
             cpu.set_reg(op.link.index, next);
             next = target;
         } else if constexpr (std::is_same_v<T, Effect>) {
             switch (op) {
             case Effect::fence: break;
             case Effect::environment_call:
-                return linux_call(machine.memory, cpu, options.output_limit, output_used, result);
+                return linux_call(machine, options.output_limit, output_used, result);
             case Effect::breakpoint: return Fault{Cause::breakpoint, cpu.pc};
             }
         }
@@ -209,15 +217,15 @@ void trace(std::ostream& output, std::uint64_t retired, std::uint64_t pc,
 
 }
 
-FetchResult fetch_instruction(const Machine& machine, std::uint64_t pc) {
-    if (auto fault = target_fault(pc, machine.instruction_alignment())) return *fault;
-    std::array<std::uint8_t, rv64_instruction_bytes> buffer{};
-    if (machine.compressed) {
+FetchResult fetch_instruction(const Machine& machine, const GuestFrontend& guest, std::uint64_t pc) {
+    if (auto fault = target_fault(pc, guest.instruction_alignment)) return *fault;
+    std::array<std::uint8_t, word_bytes> buffer{};
+    if (guest.decode_parcel) {
         const auto first = std::span(buffer).first<2>();
         if (!machine.memory.fetch(pc, first)) return Fault{Cause::instruction_access, pc};
         const auto parcel = static_cast<std::uint16_t>(little_endian(first));
         if ((parcel & 3U) != 3U) {
-            if (const auto operation = rv64::decode_compressed(parcel)) {
+            if (const auto operation = guest.decode_parcel(parcel)) {
                 return Instruction{parcel, *operation, 2};
             }
             return Fault{Cause::illegal_instruction, parcel};
@@ -228,15 +236,15 @@ FetchResult fetch_instruction(const Machine& machine, std::uint64_t pc) {
         return Fault{Cause::instruction_access, pc};
     }
     const auto bits = static_cast<std::uint32_t>(little_endian(buffer));
-    if (auto operation = rv64::decode(bits)) return Instruction{bits, *operation};
+    if (auto operation = guest.decode_word(bits)) return Instruction{bits, *operation};
     return Fault{Cause::illegal_instruction, bits};
 }
 
-bool execute(Machine& machine, const FetchResult& instruction,
+bool execute(Machine& machine, const FetchResult& instruction, unsigned alignment,
              const RunOptions& options, std::size_t& output_used, RunResult& result) {
     const auto pc = machine.cpu.pc;
     if (const auto* decoded = std::get_if<Instruction>(&instruction)) {
-        result.fault = apply(machine, *decoded, options, output_used, result);
+        result.fault = apply(machine, *decoded, alignment, options, output_used, result);
     } else {
         result.fault = std::get<Fault>(instruction);
     }
@@ -257,9 +265,10 @@ RunResult run(Machine& machine, const RunOptions& options) {
     if (options.backend != Backend::interpreter) return detail::run_blocks(machine, options);
     RunResult result;
     std::size_t output_used{};
+    const auto& guest = frontend(machine.profile);
     while (result.retired < options.instruction_limit) {
-        auto instruction = detail::fetch_instruction(machine, machine.cpu.pc);
-        if (!detail::execute(machine, instruction, options, output_used, result)) break;
+        auto instruction = detail::fetch_instruction(machine, guest, machine.cpu.pc);
+        if (!detail::execute(machine, instruction, guest.instruction_alignment, options, output_used, result)) break;
     }
     return result;
 }

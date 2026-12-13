@@ -5,33 +5,35 @@
 
 namespace xenarch::detail {
 
-std::optional<Fault> linux_call(const Memory& memory, Cpu& cpu,
+std::optional<Fault> linux_call(Machine& machine,
                                 std::size_t output_limit, std::size_t& output_used,
                                 RunResult& result) {
     constexpr unsigned syscall_write = 64;
     constexpr unsigned syscall_exit = 93;
     constexpr unsigned syscall_exit_group = 94;
-    constexpr std::uint8_t a0 = 10, a1 = 11, a2 = 12, a7 = 17;
-    const auto number = cpu.reg(a7);
+    const auto& abi = frontend(machine.profile).linux_registers;
+    auto& cpu = machine.cpu;
+    const auto& memory = machine.memory;
+    const auto number = cpu.reg(abi.syscall_number);
     if (number == syscall_exit || number == syscall_exit_group) {
         result.stop = Stop::exited;
-        result.exit_status = static_cast<std::uint8_t>(cpu.reg(a0));
+        result.exit_status = static_cast<std::uint8_t>(cpu.reg(abi.result));
         return {};
     }
     if (number != syscall_write) return Fault{Cause::unsupported_syscall, number};
 
-    const auto fd = cpu.reg(a0);
-    const auto address = cpu.reg(a1);
-    const auto length = cpu.reg(a2);
-    const auto return_error = [&cpu](unsigned error) {
-        cpu.set_reg(a0, std::uint64_t{0} - error);
+    const auto fd = cpu.reg(abi.result);
+    const auto address = cpu.reg(abi.arg1);
+    const auto length = cpu.reg(abi.arg2);
+    const auto return_error = [&cpu, &abi](unsigned error) {
+        cpu.set_reg(abi.result, std::uint64_t{0} - error);
     };
     if (fd != 1 && fd != 2) {
         return_error(EBADF);
         return {};
     }
     if (length == 0) {
-        cpu.set_reg(a0, 0);
+        cpu.set_reg(abi.result, 0);
         return {};
     }
     if (length > output_limit - output_used) {
@@ -54,7 +56,7 @@ std::optional<Fault> linux_call(const Memory& memory, Cpu& cpu,
         result.output.push_back(std::move(output));
     }
     output_used += static_cast<std::size_t>(length);
-    cpu.set_reg(a0, length);
+    cpu.set_reg(abi.result, length);
     return {};
 }
 

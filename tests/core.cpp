@@ -399,7 +399,7 @@ void executable_validation() {
 
 void compressed_instructions() {
     Machine machine;
-    machine.compressed = true;
+    machine.profile = GuestProfile::rv64imc;
     machine.cpu.pc = base;
     // C.NOP, ADDI x6,x0,7 at a halfword boundary, then C.EBREAK.
     constexpr std::array<std::uint8_t, 8> mixed{1, 0, 0x13, 0x03, 0x70, 0, 2, 0x90};
@@ -409,7 +409,7 @@ void compressed_instructions() {
     check(result.retired == 2 && machine.cpu.pc == base + 6 && machine.cpu.reg(6) == 7);
 
     Machine split;
-    split.compressed = true;
+    split.profile = GuestProfile::rv64imc;
     split.cpu.pc = base + 2;
     check(split.memory.map(base + 2, 2, x, std::span(mixed).subspan(2, 2)));
     check(split.memory.map(base + 4, 2, r, std::span(mixed).subspan(4, 2)));
@@ -426,7 +426,7 @@ void compressed_instructions() {
     put(bytes, 128, 4, 0x00010001); // Entry ends in a complete C.NOP parcel.
     auto image = load_elf(bytes);
     auto* loaded = std::get_if<Machine>(&image);
-    check(loaded && loaded->compressed && loaded->cpu.pc == base + 2);
+    check(loaded && loaded->profile == GuestProfile::rv64imc && loaded->cpu.pc == base + 2);
     check(run_selected(*loaded, {.instruction_limit = 1}).retired == 1);
     put(bytes, 130, 2, 0x0013); // Beginning of a 32-bit instruction lacks file bytes.
     check(std::holds_alternative<LoadError>(load_elf(bytes)));

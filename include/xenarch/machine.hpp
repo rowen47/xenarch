@@ -1,6 +1,7 @@
 #pragma once
 
 #include "xenarch/fault.hpp"
+#include "xenarch/guest.hpp"
 #include "xenarch/memory.hpp"
 
 #include <array>
@@ -32,9 +33,9 @@ private:
 struct Machine {
     Cpu cpu;
     Memory memory;
-    bool compressed{};
+    GuestProfile profile{GuestProfile::rv64im};
 
-    unsigned instruction_alignment() const { return compressed ? 2U : 4U; }
+    unsigned instruction_alignment() const { return frontend(profile).instruction_alignment; }
 };
 
 struct Output {

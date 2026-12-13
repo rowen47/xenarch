@@ -13,18 +13,23 @@ enum class Condition { equal, unequal, less, greater_equal, less_unsigned, great
 struct Reg { std::uint8_t index; };
 using Operand = std::variant<Reg, std::uint64_t>;
 
+/// Width of evaluation and writeback policy are explicit, including A64 W
+/// register writes and RV64 W instruction sign extension.
+enum class ResultWidth { bits64, sign32, zero32 };
+constexpr bool is_32_bit(ResultWidth width) { return width != ResultWidth::bits64; }
+
 struct Integer {
     Alu op;
     Reg destination;
     Operand left;
     Operand right;
-    bool word{}; // Truncate operands, use 5-bit shift counts, sign-extend result.
+    ResultWidth width{ResultWidth::bits64};
 };
 enum class MulDiv {
     multiply, multiply_high_signed, multiply_high_mixed, multiply_high_unsigned,
     divide_signed, divide_unsigned, remainder_signed, remainder_unsigned
 };
-struct ProductQuotient { MulDiv op; Reg destination, left, right; bool word; };
+struct ProductQuotient { MulDiv op; Reg destination, left, right; ResultWidth width{ResultWidth::bits64}; };
 struct PcRelative { Reg destination; std::uint64_t offset; };
 struct Load { Reg destination, base; std::uint64_t offset; std::uint8_t bytes; bool sign; };
 struct Store { Reg source, base; std::uint64_t offset; std::uint8_t bytes; };

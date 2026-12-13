@@ -195,7 +195,7 @@ private:
     void integer(const Integer& op) {
         operand(0, op.left);
         operand(1, op.right);
-        if (!op.word) emit({0x48}); // Operate on r64, or r32 for W variants.
+        if (!is_32_bit(op.width)) emit({0x48}); // Operate on r64, or r32 for W variants.
         switch (op.op) {
         case Alu::add: emit({0x01, 0xc8}); break;
         case Alu::sub: emit({0x29, 0xc8}); break;
@@ -211,7 +211,7 @@ private:
                   0xc0, 0x0f, 0xb6, 0xc0}); // cmp; setl/setb al; movzx eax,al
             break;
         }
-        if (op.word) emit({0x48, 0x98}); // cdqe
+        if (op.width == ResultWidth::sign32) emit({0x48, 0x98}); // cdqe
         store(op.destination);
     }
 };
@@ -249,6 +249,7 @@ NativeCode NativeCode::compile(std::span<const FetchResult> block, Machine& mach
         return Window{guest_base, backing.size(), backing.data()};
     };
     Emitter emitter;
+    const auto alignment = machine.instruction_alignment();
     std::size_t count{};
     std::uint32_t memory_mask{};
     for (const auto& entry : block) {
@@ -264,7 +265,7 @@ NativeCode NativeCode::compile(std::span<const FetchResult> block, Machine& mach
             if (!window) break;
             emitter.store_memory(*store, *window, pc, count);
             memory_mask |= std::uint32_t{1} << count;
-        } else if (!emitter.lower(*instruction, pc, machine.instruction_alignment())) {
+        } else if (!emitter.lower(*instruction, pc, alignment)) {
             break;
         }
         ++count;

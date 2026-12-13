@@ -75,3 +75,9 @@
 - Added GitHub-hosted Linux regression, sanitizer, and checksum-pinned QEMU lockstep jobs. The workflow YAML parsed and each shell step passed syntax checks.
 - The local GCC 13 and Python 3.12 regression and ASan/UBSan runs passed 69 CLI cases each. The optional GNU assembler/linker and process-level QEMU integration checks were skipped in those runs. Local LeakSanitizer was disabled because of the sandbox.
 - The CI reference binary passed both 76-fixture instruction runs and the 41-run native block-exit suite locally. Hosted execution is tracked by GitHub Actions after an approved development push.
+
+## v0.2 shared frontend checkpoint
+
+- Moved decoder selection and Linux register layout into guest frontend profiles. The existing fetch, interpreter, block cache, trace, ELF validation and native guard paths remain shared. Typed integer results distinguish 64-bit, sign-extending 32-bit and zero-extending 32-bit writes.
+- The RV64 build passed 69 CLI runs and the core suite. Optional process-level QEMU and GNU assembler checks were skipped by that invocation. Both pinned 76-fixture instruction suites, 41 native block-exit runs, 95 upstream architectural signatures and both compiled C fixtures passed separately.
+- The checkpoint precedes AArch64 enablement.
