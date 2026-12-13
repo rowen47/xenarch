@@ -27,6 +27,26 @@ bool Memory::map(std::uint64_t base, std::uint64_t size, unsigned permissions,
     std::ranges::copy(initial, region.bytes.begin());
     regions_.emplace_hint(next, base, std::move(region));
     used_ += static_cast<std::size_t>(size);
+    ++mapping_generation_;
+    return true;
+}
+
+bool Memory::resize_data(std::uint64_t base, std::uint64_t size) {
+    const auto region = regions_.find(base);
+    if (region == regions_.end() || (region->second.permissions & static_cast<unsigned>(Access::execute)) != 0) {
+        return false;
+    }
+    const auto prior_size = region->second.bytes.size();
+    if (size == prior_size) return true;
+    if (size > capacity_ - (used_ - prior_size) || size > std::numeric_limits<std::uint64_t>::max() - base) {
+        return false;
+    }
+    const auto next = std::next(region);
+    if (next != regions_.end() && size > next->first - base) return false;
+    if (size == 0) regions_.erase(region);
+    else region->second.bytes.resize(static_cast<std::size_t>(size));
+    used_ = used_ - prior_size + static_cast<std::size_t>(size);
+    ++mapping_generation_;
     return true;
 }
 

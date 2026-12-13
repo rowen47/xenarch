@@ -160,3 +160,10 @@ in this run. This measures their combined effect on these workloads.
 The benchmark script accepts an optional final argument for the previous
 native executable and writes individual samples to
 `build/multiarch-workloads/performance.json`.
+
+The process ABI checkpoint repeated that comparison with the same affinity
+and sample count. The RV64 graph native median was 34.36 ms (34.16–35.82),
+versus 50.74 ms at `f7e613c`, 44.64 ms at the v0.1 tag and 10.13 ms in QEMU.
+The AArch64 graph measured 33.84 ms native (33.42–34.98), 46.39 ms at
+`f7e613c` and 12.94 ms in QEMU. Native kernel medians were 4.94 ms on RV64
+and 6.54 ms on AArch64. The workloads use the existing freestanding ABI.

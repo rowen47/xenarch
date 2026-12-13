@@ -217,6 +217,8 @@ std::optional<ir::Operation> decode(std::uint32_t word) {
         const auto otherwise = static_cast<SelectElse>((field(word, 30) << 1) | field(word, 10));
         return Select{rd, rn, rm, static_cast<FlagCondition>(field(word, 12, 4)), otherwise, width};
     }
+    if ((word & 0xffffffe0U) == 0xd53bd040U) return ThreadPointer{rd, false}; // MRS TPIDR_EL0
+    if ((word & 0xffffffe0U) == 0xd51bd040U) return ThreadPointer{rd, true};  // MSR TPIDR_EL0
     if (word == 0xd4000001U) return Effect::environment_call;
     if ((word & 0xffe0001fU) == 0xd4200000U) return Effect::breakpoint;
     if (word == 0xd503201fU) return Effect::fence;

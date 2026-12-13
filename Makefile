@@ -78,3 +78,9 @@ aarch64-lockstep: $(BUILD)/lockstep-probe
 .PHONY: multiarch-workloads
 multiarch-workloads: $(BUILD)/xenarch
 	$(PYTHON) tests/multiarch_workloads.py $(BUILD)/xenarch $(QEMU_REFERENCE) $(QEMU_AARCH64) $(BUILD)/multiarch-workloads
+
+APP_ARCHIVES ?= build-tools/apps
+
+.PHONY: static-app
+static-app: $(BUILD)/xenarch
+	$(PYTHON) tests/static_app.py $(BUILD)/xenarch $(QEMU_REFERENCE) $(QEMU_AARCH64) $(APP_ARCHIVES) $(BUILD)/static-app

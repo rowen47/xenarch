@@ -68,7 +68,7 @@ width restrictions and reserved subencodings are checked during decoding.
 | Conditional selection | CSEL, CSINC, CSINV, CSNEG |
 | Control | B, BL, B.cond, BR, BLR, RET, CBZ/CBNZ, TBZ/TBNZ |
 | Addresses and memory | ADR, ADRP, integer LDR/STR with unsigned, unscaled, register, pre- or post-index addressing, supported signed loads, integer literal loads, and W/X LDP/STP. Excludes writeback aliases with constrained results. |
-| Environment | NOP, BRK, SVC #0 |
+| Environment | NOP, BRK, SVC #0, MRS/MSR of TPIDR_EL0 |
 
 A64 W writes zero-extend, and flag-setting operations update NZCV even when Rd
 discards the result. A64 division by zero yields zero. Xenarch's memory policy

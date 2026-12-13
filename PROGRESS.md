@@ -141,3 +141,22 @@
   fell from 47.11 to 35.83 ms. See BENCHMARKS.md for all workloads.
 - Pinned QEMU block and step regressions preserved exit state and
   retirement counts. The Linux process compatibility milestone follows.
+
+## v0.2 bounded Linux process compatibility
+
+- The dispatch checkpoint `dc7080e` passed hosted CI.
+- Added an opt-in process ABI with initial argc, argv, envp and auxv,
+  AArch64 TPIDR_EL0, immutable named inputs, checked fd operations, a bounded
+  heap and anonymous data mappings. Mapping changes discard cached native
+  backing pointers before the next block.
+- Both static sbase 0.1 cat builds used musl 1.2.5 startup and matched
+  pinned QEMU on binary copy, repeated opens, a missing file and exit status.
+  The builds use a diagnostic adapter and scalar AArch64 memcpy/memset.
+  An unstaged host file was inaccessible from the guest.
+- The optimized and ASan/UBSan suites passed, including the application
+  demo. QEMU verified 40 AArch64 state cases, 76 RV64 instruction cases
+  and 41 RV64 native block cases. All 95 selected signatures and both
+  compiled workload oracles matched.
+- The workspace occupied about 983 MiB. A full libc application with stock
+  diagnostics, static TLS segments or general file APIs is still outside
+  the demonstrated profile.

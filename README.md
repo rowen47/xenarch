@@ -1,6 +1,6 @@
 # Xenarch
 
-Xenarch runs controlled, freestanding RV64IM, RV64IMC, and a defined AArch64 integer subset of Linux-style ELF executables on an x86-64 Linux host. It includes a step interpreter and a portable translator that caches blocks of decoded operations. On Linux x86-64, an opt-in native backend emits host machine code for
+Xenarch runs controlled RV64IM, RV64IMC, and AArch64 scalar integer ELF executables on an x86-64 Linux host. It includes a step interpreter and a portable translator that caches blocks of decoded operations. On Linux x86-64, an opt-in native backend emits host machine code for
 register operations, direct control flow and guarded loads and stores. All three
 share the same guest fault and syscall paths.
 
@@ -19,6 +19,11 @@ make test
 The hello fixture prints `hello from RV64I` and exits with status 42. Tracing and statistics go to stderr. The default backend is the interpreter. Native stats also show generated guest retirements, generated loads and stores, and guard misses. The CLI defaults to one million instructions and 64 KiB of combined guest output. `--max-instructions` sets the instruction budget, including zero. `--max-output` can lower the output cap. Status 124 signals a spent instruction budget and 125 signals a loader, guest, or host error. Guest exit statuses can collide with those values, so consult stderr or use the typed C++ API when distinguishing them matters.
 
 `make sanitize` builds with AddressSanitizer and UndefinedBehaviorSanitizer. On hosts where LeakSanitizer cannot attach, use `ASAN_OPTIONS=detect_leaks=0 make sanitize`. `make test` uses QEMU user-mode, RISC-V GNU binutils and LLVM MC when available. It reports any skips. `make benchmark` compares the three backends on controlled counting, integer mix and load/store loops.
+
+The opt-in `--linux` process profile provides a startup stack, explicit
+arguments and environment, a bounded heap and anonymous mappings, and
+read-only staged inputs. The two verified static sbase `cat` builds use
+musl startup and a minimal diagnostics adapter. [Process ABI](ABI_SUPPORT.md) · [Application demonstration](docs/STATIC_APP.md)
 
 ## Experimental release
 

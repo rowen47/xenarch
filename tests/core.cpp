@@ -3,7 +3,9 @@
 #include "xenarch/rv64.hpp"
 
 #include <algorithm>
+#include <cerrno>
 #include <cstdlib>
+#include <elf.h>
 #include <iostream>
 #include <limits>
 #include <random>
@@ -397,6 +399,144 @@ void executable_validation() {
     check(std::holds_alternative<LoadError>(load_elf(stack_collision)));
 }
 
+std::uint64_t guest_word(const Memory& memory, std::uint64_t address) {
+    std::array<std::uint8_t, 8> bytes;
+    check(memory.read(address, bytes));
+    return little_endian(bytes);
+}
+
+void process_startup() {
+    auto file = elf_fixture();
+    ProcessConfig config{{"cat", "sample"}, {"MODE=fixture"}, {}};
+    check(std::holds_alternative<LoadError>(load_elf(file, config))); // Headers outside PT_LOAD.
+    put(file, 72, 8, 0);
+    put(file, 96, 8, file.size());
+    put(file, 104, 8, file.size());
+    put(file, 24, 8, base + 128);
+    const auto verify = [&](std::uint8_t sp) {
+        auto image = load_elf(file, config);
+        auto* machine = std::get_if<Machine>(&image);
+        check(machine && machine->process && machine->cpu.pc == base + 128);
+        auto cursor = machine->cpu.reg(sp);
+        const auto word = [&] {
+            const auto value = guest_word(machine->memory, cursor);
+            cursor += 8;
+            return value;
+        };
+        const auto text = [&](std::uint64_t address, std::string_view expected) {
+            std::vector<std::uint8_t> bytes(expected.size() + 1);
+            check(machine->memory.read(address, bytes) && bytes.back() == 0 &&
+                  std::ranges::equal(expected, std::span(bytes).first(expected.size())));
+        };
+        check(cursor % 16 == 0 && word() == 2);
+        const auto execfn = word();
+        text(execfn, "cat");
+        text(word(), "sample");
+        check(word() == 0);
+        text(word(), "MODE=fixture");
+        check(word() == 0);
+        std::map<std::uint64_t, std::uint64_t> auxiliary;
+        while (const auto key = word()) auxiliary.emplace(key, word());
+        check(word() == 0 && auxiliary.at(AT_PHDR) == base + 64 && auxiliary.at(AT_PHNUM) == 1 &&
+              auxiliary.at(AT_PHENT) == 56 && auxiliary.at(AT_ENTRY) == base + 128 &&
+              auxiliary.at(AT_PAGESZ) == 4096 && auxiliary.at(AT_EXECFN) == execfn &&
+              machine->memory.allows(auxiliary.at(AT_RANDOM), 16, Access::read));
+    };
+    verify(2);
+    put(file, 18, 2, EM_AARCH64);
+    put(file, 128, 4, 0xd503201f);
+    verify(32);
+    auto invalid = config;
+    invalid.environment = {"=invalid"};
+    check(std::holds_alternative<LoadError>(load_elf(file, invalid)));
+    invalid = config;
+    invalid.arguments.emplace_back(stack_size, 'a');
+    check(std::holds_alternative<LoadError>(load_elf(file, invalid)));
+    invalid = config;
+    invalid.files = {{"same", {}}, {"same", {}}};
+    check(std::holds_alternative<LoadError>(load_elf(file, invalid)));
+}
+
+void process_syscalls(GuestProfile profile, std::uint32_t instruction) {
+    auto machine = program({instruction});
+    machine.profile = profile;
+    auto& process = machine.process.emplace();
+    process.files = {{"sample", {1, 2, 3, 4, 5}}};
+    constexpr auto buffer = base + 0x4000;
+    constexpr auto heap = base + 0x8000;
+    process.heap_base = process.program_break = heap;
+    check(machine.memory.map(buffer, 32, r | w));
+    const std::array<std::uint8_t, 7> path{'s', 'a', 'm', 'p', 'l', 'e', 0};
+    check(machine.memory.write(buffer, path));
+    const auto abi = frontend(profile).linux_registers;
+    const auto call = [&](std::uint64_t syscall, std::initializer_list<std::uint64_t> arguments) {
+        constexpr auto minus_one = std::uint64_t{0} - 1;
+        check(arguments.size() <= 6);
+        const std::array registers{abi.result, abi.arg1, abi.arg2, abi.arg3, abi.arg4, abi.arg5};
+        for (const auto slot : registers) machine.cpu.set_reg(slot, minus_one);
+        std::size_t i{};
+        for (auto value : arguments) machine.cpu.set_reg(registers[i++], value);
+        machine.cpu.set_reg(abi.syscall_number, syscall);
+        machine.cpu.pc = base;
+        const auto result = run_selected(machine, {.instruction_limit = 1});
+        check(result.retired == 1 && result.stop == Stop::instruction_limit);
+        return machine.cpu.reg(abi.result);
+    };
+    const auto err = [](unsigned code) { return std::uint64_t{0} - code; };
+    constexpr auto cwd = std::uint64_t{0} - 100;
+    check(call(56, {cwd, buffer, 1}) == err(EACCES));
+    check(call(56, {cwd, buffer + 1, 0}) == err(ENOENT));
+    check(call(56, {cwd, ones, 0}) == err(EFAULT));
+    check(call(56, {cwd, buffer, 0}) == 3 && call(56, {cwd, buffer, 0}) == 4);
+    check(call(63, {3, buffer + 31, 2}) == err(EFAULT));
+    check(call(63, {3, buffer + 16, 2}) == 2 && guest_word(machine.memory, buffer + 16) == 0x0201);
+    check(call(63, {4, buffer + 16, 5}) == 5 && guest_word(machine.memory, buffer + 16) == 0x0504030201);
+    check(call(63, {3, buffer + 16, 5}) == 3 && call(63, {3, ones, 5}) == 0);
+    check(call(57, {3}) == 0 && call(57, {3}) == err(EBADF) && call(63, {3, buffer, 1}) == err(EBADF));
+    check(call(56, {cwd, buffer, 0}) == 3 && call(63, {0, buffer, 1}) == 0);
+
+    check(call(214, {0}) == heap && !machine.memory.allows(heap, 1, Access::read));
+    check(call(214, {heap + 4100}) == heap + 4100 && guest_word(machine.memory, heap + 4096) == 0);
+    check(machine.memory.write(heap + 4096, path));
+    check(call(214, {heap + 1}) == heap + 1 && !machine.memory.allows(heap + 4096, 1, Access::read));
+    check(call(214, {heap + 4100}) == heap + 4100 && guest_word(machine.memory, heap + 4096) == 0);
+    check(call(214, {ones}) == heap + 4100 && !machine.memory.allows(heap, 1, Access::execute));
+
+    check(call(222, {0, 4096, 7, 0x22, ones, 0}) == err(EINVAL));
+    check(call(222, {0, 4096, 3, 0x32, ones, 0}) == err(EINVAL));
+    check(call(222, {0, ones, 3, 0x22, ones, 0}) == err(ENOMEM));
+    const auto mapping = call(222, {0, 4097, 3, 0x22, ones, 0});
+    check(mapping % 4096 == 0 && machine.memory.allows(mapping, 8192, Access::write) &&
+          !machine.memory.allows(mapping, 1, Access::execute));
+    check(call(215, {mapping, 4096}) == err(EINVAL) && guest_word(machine.memory, mapping) == 0);
+    check(call(215, {mapping, 4097}) == 0 && !machine.memory.allows(mapping, 1, Access::read));
+    const auto readonly = call(222, {0, 4096, 1, 0x22, ones, 0});
+    check(guest_word(machine.memory, readonly) == 0 && !machine.memory.write(readonly, path));
+}
+
+void native_mapping_change() {
+    constexpr auto data = base + 0x8000;
+    // Visit one translated LD, shrink its heap mapping, then revisit it.
+    auto machine = program({
+        imm(0x03, 3, 0, 3, 4), branch(0, 12), 0x73,
+        jump(0, static_cast<unsigned>(-12)), imm(0x13, 0, 1, 1, 0),
+        jump(0, static_cast<unsigned>(-20)),
+    });
+    auto& process = machine.process.emplace();
+    process.heap_base = data;
+    process.program_break = data + 4096;
+    check(machine.memory.map(data, 4096, r | w));
+    machine.cpu.set_reg(4, data);
+    machine.cpu.set_reg(10, data);
+    machine.cpu.set_reg(17, 214);
+    const auto result = run_selected(machine, {.instruction_limit = 10});
+    fault_is(result, Cause::load_access, data);
+    check(result.retired == 8 && machine.cpu.pc == base);
+#if defined(__linux__) && defined(__x86_64__)
+    if (backend == Backend::native) check(result.native_memory_retired == 2);
+#endif
+}
+
 void compressed_instructions() {
     Machine machine;
     machine.profile = GuestProfile::rv64imc;
@@ -538,6 +678,10 @@ int main(int argc, char** argv) {
     control_flow();
     faults_and_limits();
     executable_validation();
+    process_startup();
+    process_syscalls(GuestProfile::rv64im, 0x73);
+    process_syscalls(GuestProfile::aarch64, 0xd4000001);
+    native_mapping_change();
     compressed_instructions();
     shared_cache_profiles();
     aarch64_memory_boundaries();

@@ -23,6 +23,9 @@ public:
 
     bool map(std::uint64_t base, std::uint64_t size, unsigned permissions,
              std::span<const std::uint8_t> initial = {});
+    /// Resize or remove an existing data region by its exact base address.
+    bool resize_data(std::uint64_t base, std::uint64_t size);
+    std::uint64_t mapping_generation() const { return mapping_generation_; }
     bool allows(std::uint64_t address, std::size_t size, Access access) const;
     bool read(std::uint64_t address, std::span<std::uint8_t> destination) const;
     bool write(std::uint64_t address, std::span<const std::uint8_t> source);
@@ -37,6 +40,7 @@ private:
     std::map<std::uint64_t, Region> regions_;
     std::size_t capacity_{default_capacity};
     std::size_t used_{};
+    std::uint64_t mapping_generation_{};
     bool copy_out(std::uint64_t address, std::span<std::uint8_t> destination,
                   Access access) const;
 };

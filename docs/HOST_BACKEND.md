@@ -19,7 +19,9 @@ checks both elements against one region before either access. A guard
 exit resumes at the pair so the portable path can report the failing
 element and preserve an earlier successful STP transfer.
 
-Each cache belongs to one execution and profile. Mappings are immutable
-during a run. Code pages transition from writable to executable before being
-called, and the cache owns their lifetime. A persistent cache would require
-explicit architecture, mapping identity and executable-content invalidation.
+Each cache belongs to one execution and profile. A guest mapping syscall ends
+its block and invalidates cached leaves when it changes any data mapping.
+This prevents reuse of pointers into removed or resized backing storage.
+Code pages transition from writable to executable before being called, and
+the cache owns their lifetime. A persistent cache would require explicit
+architecture, mapping identity and executable-content invalidation.

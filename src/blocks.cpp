@@ -79,8 +79,16 @@ RunResult run_blocks(Machine& machine, const RunOptions& options) {
                                                  result.native_memory_retired, guard_miss});
             }
         }
-        for (; i < block.size && result.retired < options.instruction_limit; ++i) {
-            if (!execute(machine, block.instructions[i], guest.instruction_alignment, options, output_used, result)) return result;
+        if (i < block.size) {
+            const auto generation = machine.memory.mapping_generation();
+            for (; i < block.size && result.retired < options.instruction_limit; ++i) {
+                if (!execute(machine, block.instructions[i], guest.instruction_alignment, options, output_used, result)) return result;
+            }
+            // A mapping syscall ends its block. Discard old backing pointers
+            // before the next block can enter generated code.
+            if (generation != machine.memory.mapping_generation()) {
+                for (auto& entry : cache) entry = {};
+            }
         }
     }
     return result;

@@ -157,6 +157,9 @@ def native_cases():
     ]
     yield Case("native-indexed", tuple(index_words + end(0)), bytes([31]) * MEMORY_SIZE)
     yield writeback_case()
+    yield Case("thread-pointer", tuple(setup() + [
+        mov(4, 0x1234), 0xd51bd044, 0xd53bd045, 0xd53bd05f, 0xd51bd05f, 0xd53bd046, *end(0),
+    ]), bytes(MEMORY_SIZE))
 
 
 def writeback_case():

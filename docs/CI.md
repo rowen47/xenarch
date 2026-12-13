@@ -4,10 +4,10 @@
 
 | Job | Coverage |
 | --- | --- |
-| Regression | `make test` builds and exercises the interpreter, portable blocks and native backend. It uses the built-in instruction, ELF, CLI and Python arithmetic fixtures. |
+| Regression | `make test` builds and exercises the interpreter, portable blocks and native backend. It covers the built-in instruction, ELF, CLI and Python arithmetic fixtures, plus the startup ABI, virtual descriptors and mapping invalidation. |
 | Sanitizers | `make sanitize` repeats the regression suite under AddressSanitizer and UndefinedBehaviorSanitizer. Leak detection stays enabled on the hosted runner. |
 | QEMU lockstep | The runner extracts Ubuntu QEMU user-mode `1:8.2.2+ds-0ubuntu1.20` from a dated public Ubuntu snapshot, checks the package SHA-256, and then checks the executable SHA-256 through the existing harness. It compares RV64 and AArch64 instruction state and multi-instruction native exits over private Unix-domain sockets. AArch64 comparisons include NZCV. A missing reference or a checksum mismatch fails this job. |
 
 Optional LLVM MC decoding, RV64 assembler/linker fixtures, and the process-level QEMU comparisons in `make test` run only when the corresponding tools are present. Those optional paths report skips. The dedicated QEMU job supplies required independent state comparisons.
 
-The upstream RV64 architectural signatures, cross-compiled dual-architecture C guests, and release benchmarks require the optional [local release toolchain and reference inputs](../RELEASE.md#optional-local-tools). They stay outside the default workflow. All CI guest inputs are controlled fixtures. CI uses workspace-local dependencies and requires no developer-supplied credentials.
+The upstream RV64 architectural signatures, cross-compiled dual-architecture C guests, static sbase application and release benchmarks require additional local tooling. All CI guest inputs are controlled fixtures. CI uses workspace-local dependencies and requires no developer-supplied credentials. [Release tooling](../RELEASE.md#optional-local-tools) · [Static application build](STATIC_APP.md)

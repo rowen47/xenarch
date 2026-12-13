@@ -131,3 +131,20 @@ PC. Xenarch also checks the failing element's address. The local core,
 CLI and ASan/UBSan regressions passed. Local leak detection and RV64 CLI
 tool discovery checks were skipped in those invocations. Separate runs
 passed both dual-architecture C workloads against pinned QEMU.
+
+## Bounded Linux process profile
+
+- The core suite passed 40,067 assertions each for interpreter and blocks
+  and 40,073 for native. New tests inspect stack words and guest strings on
+  both profiles, input flags and file offsets, read faults, heap growth and
+  shrink, mapping permissions, and a native revisit after heap unmapping.
+- Pinned QEMU passed 40 AArch64 cases, including 146 multi-instruction
+  native exits and nine faults. MRS/MSR of TPIDR_EL0 is observed through
+  general-register results, with a discarded read and a write from XZR.
+  RV64 passed 76 instruction cases, 41 native block comparisons and 95
+  selected architectural signatures.
+- The 72 CLI runs, 10 process-level QEMU comparisons and both C workload
+  oracles passed. The static sbase cat builds matched QEMU on output and
+  status in both input scenarios, and Xenarch rejected an unstaged host
+  file. Both the core and static app suites passed under ASan/UBSan.
+  Local leak detection was disabled due to the sandbox.

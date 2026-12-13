@@ -2,11 +2,36 @@
 
 | Profile | ELF | Stack slot | Syscall number | Arguments and result |
 | --- | --- | --- | --- | --- |
-| RV64IM / RV64IMC | RISC-V ELF64 LE soft-float ET_EXEC, optional RVC flag | x2 | x17 | x10–x12; result in x10 |
-| AArch64 integer subset | AArch64 ELF64 LE ET_EXEC, flags zero | SP | x8 | x0–x2; result in x0 |
+| RV64IM / RV64IMC | RISC-V ELF64 LE soft-float ET_EXEC, optional RVC flag | x2 | x17 | x10–x15, result in x10 |
+| AArch64 integer subset | AArch64 ELF64 LE ET_EXEC, flags zero | SP | x8 | x0–x5, result in x0 |
 
-Both profiles initialize an empty aligned stack and accept controlled
-freestanding executables. The syscall effects are `write` to fd 1/2
-and `exit` / `exit_group`. RV64 uses ECALL. A64 uses SVC #0.
-Filesystem access, a libc startup stack, dynamic linking, threads, signals
-and vector state are outside the supported execution profile.
+The default freestanding mode provides an empty aligned stack, `write` to
+fd 1/2, and `exit` / `exit_group`. RV64 uses ECALL and A64 uses SVC #0.
+
+## Opt-in static process profile
+
+`--linux` or `load_elf(file, ProcessConfig)` creates a process. Its aligned
+initial stack contains `argc`, null-terminated `argv` and `envp` tables,
+and auxv. The CLI supplies the executable basename as `argv[0]`, passes
+the arguments after the ELF, and copies only explicit `--env NAME=VALUE`
+settings. Each vector is capped at 256 strings, and the complete initial
+frame must fit in the 64 KiB stack. Auxv includes the mapped program header
+table, entry, 4 KiB page size, synthetic UID/GID 1000, zero hardware feature
+bits and a public deterministic 16-byte `AT_RANDOM` payload. The latter is
+for reproducible startup and carries no entropy guarantee. ELF GNU_RELRO
+metadata is accepted with the segment's original permissions.
+
+| Additional call | Policy |
+| --- | --- |
+| `openat` 56 | `AT_FDCWD` and read-only flags, including the guest's `O_LARGEFILE` and `O_CLOEXEC`. Exact matches against explicitly supplied guest names. |
+| `read` 63 and `close` 57 | Immutable input bytes and independent descriptor offsets. fd 0 yields EOF. Reads into invalid or read-only guest memory return EFAULT without advancing. |
+| `set_tid_address` 96 | Returns a fixed single-thread TID of 1 for runtime startup. |
+| `brk` 214 | Up to 1 MiB of page-rounded read/write heap after the image. Failure returns the existing break. |
+| `mmap` 222 and `munmap` 215 | Private anonymous mappings from one bounded 16 MiB address arena, with optional read/write permissions. Only the kernel-chosen address form and whole-mapping removal are supported. Executable and file-backed mappings are rejected. |
+
+Up to 16 immutable named inputs can be preloaded, with 1 MiB total. Names
+are opaque and the guest cannot resolve them through the host filesystem.
+Unlisted syscall numbers still fault explicitly. Static TLS segments,
+dynamic linking, threads, signals, file metadata APIs and general libc
+compatibility are outside this profile. The verified program is sbase
+`cat` using musl startup and a small diagnostic adapter. [Reproduce the application demo](docs/STATIC_APP.md)

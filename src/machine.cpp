@@ -330,6 +330,9 @@ std::optional<Fault> apply(Machine& machine, const Instruction& instruction, uns
             }
             cpu.set_reg(op.link.index, next);
             next = target;
+        } else if constexpr (std::is_same_v<T, ThreadPointer>) {
+            if (op.write) cpu.thread_pointer = cpu.reg(op.reg.index);
+            else cpu.set_reg(op.reg.index, cpu.thread_pointer);
         } else if constexpr (std::is_same_v<T, Effect>) {
             switch (op) {
             case Effect::fence: break;

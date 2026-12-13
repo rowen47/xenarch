@@ -3,6 +3,7 @@
 #include "xenarch/fault.hpp"
 #include "xenarch/guest.hpp"
 #include "xenarch/memory.hpp"
+#include "xenarch/process.hpp"
 
 #include <array>
 #include <functional>
@@ -17,6 +18,7 @@ class Cpu {
 public:
     static constexpr std::uint8_t register_count = 32;
     std::uint64_t pc{};
+    std::uint64_t thread_pointer{};
     std::uint8_t nzcv{}; // N, Z, C, V in the low four bits.
 
     /// Out-of-range indices throw as host API errors. Writes to x0 are ignored.
@@ -35,6 +37,7 @@ struct Machine {
     Cpu cpu;
     Memory memory;
     GuestProfile profile{GuestProfile::rv64im};
+    std::optional<LinuxProcess> process;
 
     unsigned instruction_alignment() const { return frontend(profile).instruction_alignment; }
 };

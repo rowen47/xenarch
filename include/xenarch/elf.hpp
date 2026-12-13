@@ -17,4 +17,7 @@ inline constexpr std::uint64_t stack_size = 64U * 1024U;
 /// Load a supported freestanding static ELF image. On failure no machine is exposed.
 Image load_elf(std::span<const std::uint8_t> file);
 
+/// Load a static Linux process with the supplied arguments and guest inputs.
+Image load_elf(std::span<const std::uint8_t> file, ProcessConfig process);
+
 }

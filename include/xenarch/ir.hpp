@@ -116,8 +116,9 @@ struct Jump {
     std::uint64_t target_mask;
     bool fault_on_target{true};
 };
+struct ThreadPointer { Reg reg; bool write; };
 enum class Effect { fence, environment_call, breakpoint };
 using Operation = std::variant<Integer, ProductQuotient, MultiplyAdd, Insert, BitField, PcRelative,
-                               Load, Store, Pair, Branch, FlagBranch, TestBranch, Select, Jump, Effect>;
+                               Load, Store, Pair, Branch, FlagBranch, TestBranch, Select, Jump, ThreadPointer, Effect>;
 
 }
