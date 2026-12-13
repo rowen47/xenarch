@@ -231,6 +231,9 @@ def floating_point_case():
         mov(5, 1), 0x1e2700a4, compare(4, wide=False, zero=True), # Positive subnormal.
         mov(5, 0x7f80, 1), 0x1e2700a4, compare(4, wide=False, zero=True), # +infinity.
         mov(5, 0xffff), 0xd51b4425, 0xd53b442c,
+        0xd51b443f, compare(0, 0),
+        0x1e611451, 0xd53b442d,   # FCCMPE D2,D1,#1,NE skips and leaves IOC clear.
+        0x1e611451, 0xd53b442e,   # The first fallback clears Z. Now it compares.
         *end(0),
     ]
     return Case("floating-point-abi", tuple(words), operands.ljust(MEMORY_SIZE, b"\x00"))
@@ -276,7 +279,7 @@ def carry_arithmetic():
 
 
 def binary_fp(*, wide, kind="multiply"):
-    op = {"multiply": 0x0800, "add": 0x2800, "subtract": 0x3800}[kind]
+    op = {"multiply": 0x0800, "divide": 0x1800, "add": 0x2800, "subtract": 0x3800}[kind]
     return 0x1e210004 | op | wide << 22                        # S4,S0,S1 or D4,D0,D1
 
 
@@ -285,19 +288,29 @@ def conversion_fp(*, wide, full, signed, fraction=0):
     return 0x1e020004 | full << 31 | wide << 22 | (not signed) << 16 | scale  # SCVTF/UCVTF
 
 
-def floating_arithmetic(name, rows, results=None):
+def floating_arithmetic(name, rows, results=None, addends=()):
     output = MEMORY_SIZE // 2
     assert len(rows) <= MEMORY_SIZE // 32
+    assert not addends or len(addends) == len(rows) <= 8
     words = setup()
     for i, (word, left, right) in enumerate(rows):
         offset = 16 * i
         wide = (word >> 22) & 1
         move_in = 0x9e670000 if wide else 0x1e270000
         move_out = 0x9e660085 if wide else 0x1e260085
-        words.extend((mem(0, 28, offset), mem(1, 28, offset + 8), move_in, move_in | 0x21,
-                      0xd51b443f, word, move_out, 0xd53b4426,
-                      mem(5, 28, output + offset, load=False), mem(6, 28, output + offset + 8, load=False)))
-    data = b"".join(struct.pack("<QQ", left, right) for _, left, right in rows).ljust(MEMORY_SIZE, b"\0")
+        words.extend((mem(0, 28, offset), mem(1, 28, offset + 8), move_in, move_in | 0x21))
+        if addends:
+            words.extend((mem(2, 28, 128 + 8 * i), move_in | 0x42))
+        words.extend((0xd51b443f, word))
+        # FP-to-GPR fixtures write X5 or W5 directly.
+        if word & 0x7fbefc00 != 0x1e380000:
+            words.append(move_out)
+        words.extend((0xd53b4426, mem(5, 28, output + offset, load=False),
+                      mem(6, 28, output + offset + 8, load=False)))
+    data = b"".join(struct.pack("<QQ", left, right) for _, left, right in rows)
+    if addends:
+        data = data.ljust(128, b"\0") + struct.pack(f"<{len(addends)}Q", *addends)
+    data = data.ljust(MEMORY_SIZE, b"\0")
     expected = None if results is None else b"".join(struct.pack("<QQ", *row) for row in results)
     return Case(name, tuple(words + write(16 * len(rows), output) + end(0)), data, expected)
 
@@ -345,6 +358,87 @@ def floating_add_edges():
         (conversion_fp(wide=False, full=False, signed=False, fraction=32), 0xffffffff, 0, 0x3f800000, 16),
     )
     return floating_arithmetic("floating-add-edge", [row[:3] for row in cases], [row[3:] for row in cases])
+
+
+def floating_math_edges():
+    d = lambda value: struct.unpack("<Q", struct.pack("<d", value))[0]
+    div_d, div_s = (binary_fp(wide=wide, kind="divide") for wide in (True, False))
+    sqrt_d, sqrt_s = 0x1e61c004, 0x1e21c004
+    cases = (
+        (div_d, d(7.5), d(2.5), d(3.0), 0),
+        (div_d, d(1.0), d(3.0), 0x3fd5555555555555, 16),
+        (div_d, d(-1.0), 0, 0xfff0000000000000, 2),
+        (div_d, 0, 0, 0x7ff8000000000000, 1),
+        (div_d, 0x7ff0000000000000, 0, 0x7ff0000000000000, 0),
+        (div_d, 3, d(2.0), 2, 24),
+        (div_s, 0x7f7fffff, 0x3f000000, 0x7f800000, 20),
+        (div_s, 0x00800000, 0x40000000, 0x00400000, 0),
+        (sqrt_d, d(2.0), 0, 0x3ff6a09e667f3bcd, 16),
+        (sqrt_d, d(2.25), 0, d(1.5), 0),
+        (sqrt_d, 0x8000000000000000, 0, 0x8000000000000000, 0),
+        (sqrt_d, d(-1.0), 0, 0x7ff8000000000000, 1),
+        (sqrt_d, 1, 0, d(2.0 ** -537), 0),
+        (sqrt_s, 0x40000000, 0, 0x3fb504f3, 16),
+        (sqrt_s, 0x7f800123, 0, 0x7fc00123, 1),
+        (sqrt_s, 0x7f800000, 0, 0x7f800000, 0),
+    )
+    return floating_arithmetic("floating-math-edge", [row[:3] for row in cases], [row[3:] for row in cases])
+
+
+def floating_round_edges():
+    d = lambda value: struct.unpack("<Q", struct.pack("<d", value))[0]
+    floor_d, ceil_d, trunc_d = 0x1e654004, 0x1e64c004, 0x1e65c004
+    abs_d, neg_d = 0x1e60c004, 0x1e614004
+    to_signed_w, to_unsigned_x = 0x1e780005, 0x9e790005
+    to_signed_d, to_unsigned_s = 0x5ee1b804, 0x7ea1b804
+    cases = (
+        (floor_d, d(-2.25), 0, d(-3.0), 0),
+        (floor_d, 0x8000000000000001, 0, d(-1.0), 0),
+        (floor_d, 0xfff0000000000001, 0, 0xfff8000000000001, 1),
+        (ceil_d, d(-0.25), 0, 0x8000000000000000, 0),
+        (ceil_d, d(2.25), 0, d(3.0), 0),
+        (trunc_d, d(-2.75), 0, d(-2.0), 0),
+        (abs_d, 0xfff0000000000001, 0, 0x7ff0000000000001, 0),
+        (neg_d, 0x7ff0000000000001, 0, 0xfff0000000000001, 0),
+        (to_signed_w, d(-2147483648.5), 0, 0x80000000, 16),
+        (to_signed_w, d(2147483648.0), 0, 0x7fffffff, 1),
+        (to_unsigned_x, d(-0.5), 0, 0, 16),
+        (to_unsigned_x, d(-1.0), 0, 0, 1),
+        (to_unsigned_x, d(2.0 ** 64), 0, MASK, 1),
+        (to_signed_d, d(-2.75), 0, MASK - 1, 16),
+        (to_signed_d, d(-2.0 ** 63), 0, 1 << 63, 0),
+        (to_unsigned_s, 0x7fc00001, 0, 0, 1),
+    )
+    return floating_arithmetic("floating-round-edge", [row[:3] for row in cases], [row[3:] for row in cases])
+
+
+def floating_fused_edges():
+    d = lambda value: struct.unpack("<Q", struct.pack("<d", value))[0]
+    fmadd = 0x1f410804
+    cases = (
+        (fmadd, d(3.0), d(2.0), d(1.0), d(7.0), 0),
+        (fmadd | 0x8000, d(3.0), d(2.0), d(1.0), d(-5.0), 0),
+        (fmadd | 0x200000, d(3.0), d(2.0), d(1.0), d(-7.0), 0),
+        (fmadd | 0x208000, d(3.0), d(2.0), d(1.0), d(5.0), 0),
+        (fmadd, d(1.0 + 2.0 ** -52), d(1.0 - 2.0 ** -52), d(-1.0), d(-2.0 ** -104), 0),
+        (fmadd, d(-0.0), d(2.0), d(-0.0), d(-0.0), 0),
+        (fmadd, 0x7ff0000000000000, 0, 0x7ff8000000001234, 0x7ff8000000000000, 1),
+        (fmadd, 0x7ff8000000000123, 0xfff0000000000042, d(1.0), 0xfff8000000000042, 1),
+    )
+    return floating_arithmetic("floating-fused-edge", [row[:3] for row in cases],
+                               [row[4:] for row in cases], [row[3] for row in cases])
+
+
+def floating_extended_generated(seed, wide):
+    rng = random.Random(seed)
+    bits = 64 if wide else 32
+    sqrt = 0x1e21c004 | wide << 22
+    divide = binary_fp(wide=wide, kind="divide")
+    fused = 0x1f010804 | wide << 22
+    rows = [(opcode, rng.getrandbits(bits), rng.getrandbits(bits)) for opcode in
+            (sqrt, divide, fused, divide, sqrt, fused, divide, fused)]
+    return floating_arithmetic(f"floating-extended-{seed:x}-{bits}", rows,
+                               addends=[rng.getrandbits(bits) for _ in rows])
 
 
 def floating_generated(seed, wide):
@@ -434,7 +528,8 @@ def integration(executable, directory):
     directory.mkdir(parents=True, exist_ok=True)
     fault_cases = list(faults())
     cases = [vector_case(), writeback_case(), carry_arithmetic(), floating_constants(),
-             floating_edges(), floating_add_edges(), *fault_cases]
+             floating_edges(), floating_add_edges(), floating_math_edges(), floating_round_edges(),
+             floating_fused_edges(), *fault_cases]
     for case in cases:
         fixture = directory / (case.name + ".elf")
         fixture.write_bytes(case.elf())

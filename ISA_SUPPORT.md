@@ -70,6 +70,7 @@ width restrictions and reserved subencodings are checked during decoding.
 | Addresses and memory | ADR, ADRP, integer LDR/STR with unsigned, unscaled, register, pre- or post-index addressing, supported signed loads, integer literal loads, and W/X LDP/STP. Excludes writeback aliases with constrained results. |
 | ABI register transfers | D/Q LDR and STR with unsigned, unscaled, indexed or writeback addressing, and D/Q LDP and STP with offset or writeback |
 | Floating-point and SIMD subset | S/D FMOV including scalar immediates, W/S and X/D bit moves, X moves to and from the upper D lane, vector ORR and byte DUP in 8B/16B forms, D-lane UMOV, D/2D byte-mask MOVI and immediate D SHL. S/D FCMP and FCMPE accept a register or zero. S/D FADD, FSUB and FMUL use default FPCR. SCVTF and UCVTF convert W/X integer or fixed-point inputs to S/D. MRS FPCR reads zero, and MRS/MSR FPSR expose cumulative status. |
+| Scalar operations used by Lua | S/D FDIV, FSQRT, FABS, FNEG, FRINTM, FRINTP, FRINTZ, FCCMP/FCCMPE, FMADD/FMSUB/FNMADD/FNMSUB. FCVTZS and FCVTZU convert S/D to the W/X general register or S/D SIMD lane forms. |
 | Exclusives | W/X LDXR, LDAXR, STXR and STLXR. Constrained status/data and status/base aliases are rejected. |
 | Environment | NOP, BRK, SVC #0, MRS/MSR of TPIDR_EL0, CLREX and DMB ISH. BTI, PACIASP and AUTIASP use their architectural hint behavior with guarded pages and pointer authentication absent. |
 

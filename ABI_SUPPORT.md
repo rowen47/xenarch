@@ -39,6 +39,8 @@ retain natural alignment and SP-based addressing retains the independent
 | `readv` 65 and `writev` 66 | At most 64 checked 16-byte guest vectors per call. Output is captured on fd 1/2 within the ordinary cap. A bad vector returns an error without a partially applied transfer. |
 | `ioctl` 29 | Open virtual descriptors report ENOTTY. This includes musl's terminal-size probe. |
 | `set_tid_address` 96 | Returns a fixed single-thread TID of 1 for runtime startup. |
+| `clock_gettime` 113 | `CLOCK_REALTIME` returns a deterministic 2000-01-01 UTC timestamp. Other clock IDs return `EINVAL`. |
+| `rt_sigaction` 134 and `rt_sigprocmask` 135 | Guest-local SIGINT disposition and 64-bit pthread signal mask. Supports `SA_RESTART` and the AArch64 restorer field. Guest buffers are checked. The engine supplies no signal delivery or signal-frame execution. |
 | `brk` 214 | Up to 1 MiB of page-rounded read/write heap after the image. Failure returns the existing break. |
 | `mmap` 222 and `munmap` 215 | Private anonymous mappings from one bounded 16 MiB address arena, with optional read/write permissions and whole-mapping removal. A fixed mapping is allowed solely to replace the first allocated heap page with a one-page `PROT_NONE` guard for musl mallocng. Executable and file-backed mappings are rejected. |
 | `mremap` 216 | Whole tracked anonymous read/write mappings only. The page-rounded sizes must be positive. Flags are zero or `MREMAP_MAYMOVE`. A move preserves the existing bytes, clears the original range and zero-fills newly mapped bytes. Mapping changes invalidate translations and reservations. The arena allocates increasing addresses and leaves reclaimed holes unused. |
@@ -46,6 +48,6 @@ retain natural alignment and SP-based addressing retains the independent
 Up to 16 immutable named inputs can be preloaded, with 1 MiB total. Names
 are opaque and the guest cannot resolve them through the host filesystem.
 Unlisted syscall numbers still fault explicitly. Dynamic linking, threads,
-signals, file metadata APIs and general libc compatibility are outside this
+signal delivery, file metadata APIs and general libc compatibility are outside this
 profile. The verified musl profile runs four unmodified sbase utilities,
 including their original formatted diagnostics. [Application matrix](docs/STATIC_APP.md)

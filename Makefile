@@ -98,3 +98,7 @@ runtime-app: $(BUILD)/xenarch
 .PHONY: busybox-app
 busybox-app: runtime-app
 	$(PYTHON) tests/busybox_app.py $(BUILD)/xenarch $(QEMU_REFERENCE) $(QEMU_AARCH64) $(BUILD)/runtime-app $(RUNTIME_PACKAGES) $(BUILD)/busybox-app $(BUSYBOX_ARGS)
+
+.PHONY: lua-app
+lua-app: $(BUILD)/xenarch
+	$(PYTHON) tests/lua_app.py $(BUILD)/xenarch $(QEMU_REFERENCE) $(QEMU_AARCH64) $(APP_ARCHIVES) $(RUNTIME_PACKAGES) $(BUILD)/lua-app

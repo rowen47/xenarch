@@ -17,6 +17,7 @@
 
 - Keep the history meaningful and recoverable. Use `develop` as the integration branch and create a separate feature branch for major work. Treat the existing `master` and any future `main` as stable branches.
 - Commit each coherent, tested milestone. Separate unrelated architecture changes, features, fixes, tests, and documentation when practical. Update the relevant documentation alongside implementation changes.
+- Prioritize implementation and correctness tests. Keep progress and compatibility records concise and avoid repeating research or documentation without new evidence. Preserve existing uncommitted work.
 - Never stage unrelated user modifications. Review the staged diff, run the relevant tests, and run both `git diff --check` and `git diff --cached --check` before committing.
 - Record actual results, remaining limitations, and any failed or skipped tests. A skip or failure is never a pass. Avoid artificial commits or splits made solely to inflate contribution counts.
 
@@ -39,6 +40,7 @@ ci(build): add automated Linux regression checks
 ## GitHub development
 
 - Push tested milestone commits to the designated development branch at private Xenarch `origin` with approval. Request execution-environment approval when required. Verify the destination before pushing.
+- Batch related verified local checkpoints into fewer pushes. Continue independent local work while hosted checks run, avoid prolonged polling, and check final hosted CI before concluding a major milestone.
 - Use fast-forward pushes only. Never force-push or rewrite published history. Ask before deleting remote branches or release tags. Preserve stable releases and their tags.
 - Keep credentials, personal files, downloaded toolchains, and unnecessary generated binaries out of Git and out of pushes. Never change repository visibility or access permissions.
 - Keep ordinary feature pushes off `main` and `master`. Explicit approval is required to merge a major development branch into the stable branch or create a published GitHub release.

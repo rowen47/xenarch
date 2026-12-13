@@ -571,6 +571,35 @@ void process_syscalls(GuestProfile profile, std::uint32_t instruction) {
     check(call(57, {1}) == 0 && call(66, {1, vector_address, 2}) == err(EBADF) &&
           call(29, {1, 0x5413, ones}) == err(EBADF));
 
+    check(call(113, {0, buffer}) == 0 && guest_word(machine.memory, buffer) == 946684800 &&
+          guest_word(machine.memory, buffer + 8) == 0);
+    check(call(113, {1, buffer}) == err(EINVAL));
+    check(call(113, {0, buffer + 24}) == err(EFAULT));
+    check(call(135, {2, 0, buffer, 16}) == err(EINVAL));
+    std::array<std::uint8_t, 32> sig_data{};
+    constexpr auto int_mask = 2U;
+    constexpr auto kill_stop_mask = (1U << 8) | (1U << 18);
+    put(sig_data, 0, 8, int_mask | kill_stop_mask);
+    check(machine.memory.write(buffer, sig_data));
+    check(call(135, {0, buffer, buffer + 8, 8}) == 0 && guest_word(machine.memory, buffer + 8) == 0);
+    check(call(135, {2, 0, buffer + 8, 8}) == 0 && guest_word(machine.memory, buffer + 8) == int_mask);
+    check(call(135, {1, buffer, ones, 8}) == err(EFAULT));
+    check(call(135, {2, 0, buffer + 8, 8}) == 0 && guest_word(machine.memory, buffer + 8) == int_mask);
+    check(call(135, {1, buffer, buffer + 8, 8}) == 0);
+    check(call(135, {2, 0, buffer + 8, 8}) == 0 && guest_word(machine.memory, buffer + 8) == 0);
+
+    const auto mask_offset = profile == GuestProfile::aarch64 ? 24U : 16U;
+    put(sig_data, 0, 8, base);
+    put(sig_data, 8, 8, 0x10000000);
+    put(sig_data, mask_offset, 8, int_mask | kill_stop_mask);
+    check(machine.memory.write(buffer, sig_data));
+    check(call(134, {2, buffer, buffer, 8}) == 0 && guest_word(machine.memory, buffer) == 0);
+    check(call(134, {2, 0, buffer, 8}) == 0 && guest_word(machine.memory, buffer) == base &&
+          guest_word(machine.memory, buffer + mask_offset) == int_mask);
+    check(call(134, {2, 0, buffer + 16, 8}) == err(EFAULT));
+    check(call(134, {9, buffer, 0, 8}) == err(EINVAL));
+    check(call(134, {2, buffer, 0, 16}) == err(EINVAL));
+
     check(call(214, {0}) == heap && !machine.memory.allows(heap, 1, Access::read));
     check(call(214, {heap + 4100}) == heap + 4100 && guest_word(machine.memory, heap + 4096) == 0);
     check(machine.memory.write(heap + 4096, path));

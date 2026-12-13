@@ -10,6 +10,7 @@ namespace xenarch::detail {
 namespace {
 
 using ir::FpBinaryKind;
+using ir::FpUnaryKind;
 
 // Round to nearest even with a nonzero right shift. The widest input is the
 // 106-bit product of two binary64 significands.
@@ -25,7 +26,7 @@ std::pair<std::uint64_t, bool> round_significand(std::uint64_t high, std::uint64
     return {quotient + (guard && (sticky || (quotient & 1) != 0)), guard || sticky};
 }
 
-constexpr std::uint32_t fp_invalid = 1, fp_overflow = 4, fp_underflow = 8, fp_inexact = 16;
+constexpr std::uint32_t fp_invalid = 1, fp_divide_zero = 2, fp_overflow = 4, fp_underflow = 8, fp_inexact = 16;
 
 struct BinaryFloatFormat {
     int fraction_bits, bias;
@@ -87,6 +88,37 @@ std::uint64_t binary_float(std::uint64_t left, std::uint64_t right, const ir::Fp
     }
     if (lm > infinity || rm > infinity) return lm > infinity ? left : right;
 
+    if (op.kind == FpBinaryKind::divide) {
+        const auto sign = (left ^ right) & sign_mask;
+        if (lm == rm && (lm == 0 || lm == infinity)) {
+            fpsr |= fp_invalid;
+            return infinity | quiet;
+        }
+        if (lm == infinity) return sign | infinity;
+        if (rm == infinity || lm == 0) return sign;
+        if (rm == 0) {
+            fpsr |= fp_divide_zero;
+            return sign | infinity;
+        }
+        const auto [ls, le] = format.unpack(lm);
+        const auto [rs, re] = format.unpack(rm);
+        const bool normalize = ls < rs;
+        const auto exponent = le - re - normalize;
+        auto remainder = ls << normalize;
+        std::uint64_t quotient{};
+        // Produce one leading bit plus the fraction and guard/round/sticky bits.
+        for (int i = 0; i <= format.fraction_bits + 3; ++i) {
+            const bool bit = remainder >= rs;
+            quotient = (quotient << 1) | bit;
+            remainder = (remainder - (bit ? rs : 0)) << 1;
+        }
+        quotient |= remainder != 0;
+        const auto denormal_shift = std::max(0, format.minimum_exponent() - exponent);
+        quotient = shift_with_sticky(quotient, static_cast<unsigned>(denormal_shift));
+        const auto [rounded, lost_bits] = round_significand(0, quotient, 3);
+        return format.pack(sign, rounded, exponent + denormal_shift, lost_bits, denormal_shift > 0, fpsr);
+    }
+
     if (op.kind == FpBinaryKind::multiply) {
         const auto sign = (left ^ right) & sign_mask;
         if ((lm == infinity && rm == 0) || (rm == infinity && lm == 0)) {
@@ -147,6 +179,170 @@ std::uint64_t integer_to_float(std::uint64_t value, const ir::FpFromInteger& op,
     }
     const auto [rounded, lost_bits] = round_significand(0, magnitude, static_cast<unsigned>(-align));
     return format.pack(sign, rounded, exponent, lost_bits, false, fpsr);
+}
+
+std::uint64_t unary_float(std::uint64_t value, const ir::FpUnary& op, std::uint32_t& fpsr) {
+    const BinaryFloatFormat format(op.bytes);
+    const auto sign = value & format.sign_mask;
+    const auto magnitude = value & (format.sign_mask - 1);
+    if (op.kind == FpUnaryKind::absolute) return magnitude;
+    if (op.kind == FpUnaryKind::negate) return value ^ format.sign_mask;
+    const auto infinity = format.infinity();
+    const auto quiet = format.leading() >> 1;
+    if (magnitude > infinity) {
+        if ((value & quiet) == 0) fpsr |= fp_invalid;
+        return value | quiet;
+    }
+    if (magnitude == 0) return value;
+
+    if (op.kind == FpUnaryKind::square_root) {
+        if (sign != 0) {
+            fpsr |= fp_invalid;
+            return infinity | quiet;
+        }
+        if (magnitude == infinity) return value;
+        const auto [significand, exponent] = format.unpack(magnitude);
+        const bool odd = exponent % 2 != 0;
+        const auto padding = format.fraction_bits + odd;
+        std::uint64_t root{}, remainder{};
+        // Digit-by-digit integer square root of significand * 2^padding.
+        for (int i = 2 * format.fraction_bits; i >= 0; i -= 2) {
+            const auto pair = i >= padding ? (significand >> (i - padding)) & 3 :
+                              i + 1 == padding ? (significand & 1) << 1 : 0;
+            remainder = (remainder << 2) | pair;
+            const auto trial = (root << 2) | 1;
+            const bool bit = remainder >= trial;
+            remainder -= bit ? trial : 0;
+            root = (root << 1) | bit;
+        }
+        // The midpoint (root + 1/2)^2 lies strictly between integers.
+        return format.pack(0, root + (remainder > root), (exponent - odd) / 2, remainder != 0, false, fpsr);
+    }
+
+    if (magnitude == infinity) return value;
+    const auto exponent = static_cast<int>(magnitude >> format.fraction_bits) - format.bias;
+    if (exponent >= format.fraction_bits) return value;
+    const bool away = op.kind == FpUnaryKind::floor ? sign != 0 : op.kind == FpUnaryKind::ceil && sign == 0;
+    if (exponent < 0) return sign | (away ? static_cast<std::uint64_t>(format.bias) * format.leading() : 0);
+    const auto step = std::uint64_t{1} << (format.fraction_bits - exponent);
+    const auto fraction = magnitude & (step - 1);
+    return sign | (magnitude - fraction + ((away && fraction != 0) ? step : 0));
+}
+
+std::uint64_t float_to_integer(std::uint64_t value, const ir::FpToInteger& op, std::uint32_t& fpsr) {
+    const BinaryFloatFormat format(op.bytes);
+    const bool negative = (value & format.sign_mask) != 0;
+    const auto magnitude = value & (format.sign_mask - 1);
+    if (magnitude == 0) return 0;
+    if (magnitude > format.infinity()) {
+        fpsr |= fp_invalid;
+        return 0;
+    }
+    const int bits = ir::is_32_bit(op.width) ? 32 : 64;
+    const auto limit = std::uint64_t{1} << (bits - 1);
+    const auto saturated = negative ? op.signed_output ? limit : 0 :
+                           op.signed_output ? limit - 1 : low_mask(static_cast<unsigned>(bits));
+    if (magnitude == format.infinity()) {
+        fpsr |= fp_invalid;
+        return saturated;
+    }
+    const auto [significand, exponent] = format.unpack(magnitude);
+    if (exponent >= bits) {
+        fpsr |= fp_invalid;
+        return saturated;
+    }
+    if (exponent < 0) {
+        fpsr |= fp_inexact;
+        return 0;
+    }
+    if (negative && !op.signed_output) {
+        fpsr |= fp_invalid;
+        return 0;
+    }
+    const auto shift = exponent - format.fraction_bits;
+    const auto integer = shift >= 0 ? significand << shift : significand >> -shift;
+    if (op.signed_output && integer > limit - !negative) {
+        fpsr |= fp_invalid;
+        return saturated;
+    }
+    if (shift < 0 && (significand & low_mask(static_cast<unsigned>(-shift))) != 0) fpsr |= fp_inexact;
+    return negative ? std::uint64_t{0} - integer : integer;
+}
+
+std::uint64_t fused_float(std::uint64_t left, std::uint64_t right, std::uint64_t addend,
+                          const ir::FpFused& op, std::uint32_t& fpsr) {
+    const BinaryFloatFormat format(op.bytes);
+    if (op.negate_product) left ^= format.sign_mask;
+    if (op.negate_addend) addend ^= format.sign_mask;
+    const auto magnitude = [&](std::uint64_t value) { return value & (format.sign_mask - 1); };
+    const auto lm = magnitude(left), rm = magnitude(right), am = magnitude(addend);
+    const auto infinity = format.infinity(), quiet = format.leading() >> 1;
+    const auto product_sign = (left ^ right) & format.sign_mask;
+    const auto addend_sign = addend & format.sign_mask;
+    for (const auto value : {addend, left, right}) {
+        if (magnitude(value) > infinity && (value & quiet) == 0) {
+            fpsr |= fp_invalid;
+            return value | quiet;
+        }
+    }
+    if ((lm == infinity && rm == 0) || (rm == infinity && lm == 0)) {
+        fpsr |= fp_invalid;
+        return infinity | quiet;
+    }
+    for (const auto value : {addend, left, right}) {
+        if (magnitude(value) > infinity) return value;
+    }
+    if (lm == infinity || rm == infinity) {
+        if (am == infinity && product_sign != addend_sign) {
+            fpsr |= fp_invalid;
+            return infinity | quiet;
+        }
+        return product_sign | infinity;
+    }
+    if (am == infinity) return addend;
+    if (lm == 0 || rm == 0) return am == 0 ? product_sign & addend_sign : addend;
+    if (am == 0) {
+        return binary_float(left, right, {0, 0, 0, op.bytes, FpBinaryKind::multiply}, fpsr);
+    }
+
+    // A binary64 product has at most 106 significant bits. Align both exact
+    // terms within 128 bits, retaining a sticky bit for any discarded tail.
+    __extension__ using Wide = unsigned __int128;
+    const auto bit_width = [](Wide value) {
+        const auto high = static_cast<std::uint64_t>(value >> 64);
+        return high != 0 ? 64 + std::bit_width(high) : std::bit_width(static_cast<std::uint64_t>(value));
+    };
+    const auto shift = [](Wide value, int count) {
+        if (count <= 0) return value << -count;
+        if (count >= 128) return Wide{value != 0};
+        return (value >> count) | ((value & ((Wide{1} << count) - 1)) != 0);
+    };
+    const auto [ls, le] = format.unpack(lm);
+    const auto [rs, re] = format.unpack(rm);
+    const auto [as, ae] = format.unpack(am);
+    const auto product = Wide{ls} * rs;
+    const auto product_top = bit_width(product) - 1;
+    auto largest_exponent = le + re + product_top - 2 * format.fraction_bits;
+    auto other_exponent = ae;
+    constexpr int leading_bit = 110;
+    auto largest = product << (leading_bit - product_top);
+    Wide other = Wide{as} << (leading_bit - format.fraction_bits);
+    auto sign = product_sign;
+    if (largest_exponent < other_exponent || (largest_exponent == other_exponent && largest < other)) {
+        std::swap(largest_exponent, other_exponent);
+        std::swap(largest, other);
+        sign = addend_sign;
+    }
+    other = shift(other, largest_exponent - other_exponent);
+    const bool opposite = product_sign != addend_sign;
+    const auto result = opposite ? largest - other : largest + other;
+    if (result == 0) return 0;
+    const auto result_top = bit_width(result) - 1;
+    const auto exponent = largest_exponent + result_top - leading_bit;
+    const auto tiny_shift = std::max(0, format.minimum_exponent() - exponent);
+    const auto extended = static_cast<std::uint64_t>(shift(result, result_top - format.fraction_bits - 3 + tiny_shift));
+    const auto [rounded, lost_bits] = round_significand(0, extended, 3);
+    return format.pack(sign, rounded, exponent + tiny_shift, lost_bits, tiny_shift > 0, fpsr);
 }
 
 } // namespace xenarch::detail

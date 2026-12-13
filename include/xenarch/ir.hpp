@@ -146,8 +146,13 @@ struct LaneShiftLeft { std::uint8_t destination, source, amount; };
 struct ScalarMove { std::uint8_t destination, source, bytes; };
 enum class FpRegisterAccess : std::uint8_t { read_control, read_status, write_status };
 struct FpRegister { Reg general; FpRegisterAccess access; };
-struct FpCompare { std::uint8_t left, right, bytes; bool zero, signal_all_nans; };
-enum class FpBinaryKind : std::uint8_t { multiply, add, subtract };
+struct FpCompare {
+    std::uint8_t left, right, bytes;
+    bool zero, signal_all_nans;
+    std::optional<FlagCondition> condition{};
+    std::uint8_t otherwise{};
+};
+enum class FpBinaryKind : std::uint8_t { multiply, add, subtract, divide };
 struct FpBinary { std::uint8_t destination, left, right, bytes; FpBinaryKind kind; };
 struct FpFromInteger {
     std::uint8_t destination, bytes;
@@ -155,6 +160,13 @@ struct FpFromInteger {
     ResultWidth width;
     bool signed_input;
     std::uint8_t fraction_bits{};
+};
+enum class FpUnaryKind : std::uint8_t { floor, ceil, truncate, square_root, absolute, negate };
+struct FpUnary { std::uint8_t destination, source, bytes; FpUnaryKind kind; };
+struct FpToInteger { std::uint8_t destination, source, bytes; ResultWidth width; bool signed_output, vector{}; };
+struct FpFused {
+    std::uint8_t destination, left, right, addend, bytes;
+    bool negate_product, negate_addend;
 };
 struct Exclusive {
     Reg result, base, data;
@@ -168,6 +180,6 @@ using Operation = std::variant<Integer, CarryArithmetic, ProductQuotient, Multip
                                Load, Store, Pair, Branch, FlagBranch, TestBranch, Select, Jump, ThreadPointer,
                                BitTransform, VectorTransfer, VectorMove, VectorDuplicateByte, VectorOr, VectorConstant,
                                LaneShiftLeft, ScalarMove, FpRegister, FpCompare, FpBinary, FpFromInteger,
-                               Exclusive, FlagCompare, ExtractPair, Effect>;
+                               Exclusive, FlagCompare, ExtractPair, Effect, FpUnary, FpToInteger, FpFused>;
 
 }

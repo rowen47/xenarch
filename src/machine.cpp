@@ -207,6 +207,10 @@ std::uint64_t bit_transform(const BitTransform& op, std::uint64_t value) {
 }
 
 void compare_float(Cpu& cpu, const FpCompare& op) {
+    if (op.condition && !matches_flags(*op.condition, cpu.nzcv)) {
+        cpu.nzcv = op.otherwise;
+        return;
+    }
     const auto left = little_endian(std::span(cpu.vectors[op.left]).first(op.bytes));
     const auto right = op.zero ? 0 : little_endian(std::span(cpu.vectors[op.right]).first(op.bytes));
     const auto sign = std::uint64_t{1} << (op.bytes * 8 - 1);
@@ -468,6 +472,29 @@ std::optional<Fault> apply(Machine& machine, const Instruction& instruction, uns
         } else if constexpr (std::is_same_v<T, FpFromInteger>) {
             std::array<std::uint8_t, 16> value{};
             const auto bits = integer_to_float(cpu.reg(op.source.index), op, cpu.fpsr);
+            put_bytes(std::span(value).first(op.bytes), bits);
+            cpu.vectors[op.destination] = value;
+        } else if constexpr (std::is_same_v<T, FpUnary>) {
+            const auto source = little_endian(std::span(cpu.vectors[op.source]).first(op.bytes));
+            std::array<std::uint8_t, 16> value{};
+            put_bytes(std::span(value).first(op.bytes), unary_float(source, op, cpu.fpsr));
+            cpu.vectors[op.destination] = value;
+        } else if constexpr (std::is_same_v<T, FpToInteger>) {
+            const auto source = little_endian(std::span(cpu.vectors[op.source]).first(op.bytes));
+            const auto converted = float_to_integer(source, op, cpu.fpsr);
+            if (op.vector) {
+                std::array<std::uint8_t, 16> value{};
+                put_bytes(std::span(value).first(op.bytes), converted);
+                cpu.vectors[op.destination] = value;
+            } else {
+                cpu.set_reg(op.destination, writeback(converted, op.width));
+            }
+        } else if constexpr (std::is_same_v<T, FpFused>) {
+            const auto lane = [&](std::uint8_t index) {
+                return little_endian(std::span(cpu.vectors[index]).first(op.bytes));
+            };
+            const auto bits = fused_float(lane(op.left), lane(op.right), lane(op.addend), op, cpu.fpsr);
+            std::array<std::uint8_t, 16> value{};
             put_bytes(std::span(value).first(op.bytes), bits);
             cpu.vectors[op.destination] = value;
         } else if constexpr (std::is_same_v<T, Exclusive>) {

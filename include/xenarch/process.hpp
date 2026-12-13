@@ -40,6 +40,8 @@ struct LinuxProcess {
     std::uint64_t program_break{};
     std::uint64_t next_mapping{anonymous_mapping_base};
     std::map<std::uint64_t, std::uint64_t> mappings;
+    std::uint64_t blocked_signals{};
+    std::array<std::uint8_t, 32> interrupt_action{};
 };
 
 }

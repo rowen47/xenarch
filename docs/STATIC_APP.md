@@ -1,5 +1,24 @@
 # Static application demonstration
 
+## Lua
+
+`make lua-app` builds the original Lua 5.4.9 CLI with stock static musl
+and pinned GCC libraries. Place `lua-5.4.9.tar.gz` under `APP_ARCHIVES`
+alongside the musl archive. The runner checks the upstream SHA-256 and
+builds the generic Lua configuration without readline, POSIX `popen` or
+dynamic C modules. Third-party source and executables stay in ignored
+directories. [Lua releases and checksums](https://www.lua.org/ftp/)
+
+The RV64 and AArch64 builds match pinned QEMU for staged Lua scripts,
+arithmetic and math, recursion, tables, strings, coroutines, garbage
+collection and read-only file I/O. Fixed seeds and sorted output avoid
+reference differences from real time and string hash ordering. The probe
+also compares signal disposition and signal mask round trips. Xenarch
+checks that unstaged reads, output-file creation, dynamic module loading
+and subprocess calls cannot reach the host. Interactive terminal behavior,
+OS signal delivery, wall-clock accuracy and writable files are outside
+this profile. [Verification details](../TEST_REPORT.md)
+
 ## Upstream sbase utilities
 
 `make runtime-app` builds original sbase 0.1 sources with musl 1.2.5 and

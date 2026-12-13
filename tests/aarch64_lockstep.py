@@ -8,7 +8,9 @@ import subprocess
 import sys
 
 from aarch64_fixtures import (MEMORY_SIZE, SVC, Case, add, branch, end, faults, floating_add_edges, floating_edges,
-                              floating_generated, generated, mem, mov, native_cases, setup, vector_case)
+                              floating_extended_generated, floating_fused_edges, floating_generated,
+                              floating_math_edges, floating_round_edges, generated, mem, mov, native_cases, setup,
+                              vector_case)
 from fixtures import DATA, TEXT
 from qemu_gdb import AARCH64_CPU, AARCH64_SHA256, reference, verify_reference
 
@@ -144,9 +146,10 @@ def main(probe, qemu, directory):
         add(6, 6, 1, sub=True, flags=True), branch(-16, 1), *end(0)]), bytes(MEMORY_SIZE))
     fault_cases = list(faults())
     cases = [(case, 1024) for case in [vector_case(), *fault_cases, *(generated(0x4100 + i) for i in range(12))]]
-    cases.append((floating_edges(), 1024))
-    cases.append((floating_add_edges(), 1024))
+    cases.extend((fixture(), 1024) for fixture in
+                 (floating_edges, floating_add_edges, floating_math_edges, floating_round_edges, floating_fused_edges))
     cases.extend((floating_generated(0x6200 + i, wide), 1024) for wide in (False, True) for i in range(4))
+    cases.extend((floating_extended_generated(0x6300 + i, wide), 1024) for wide in (False, True) for i in range(4))
     cases.extend((case, budget) for case in native_cases() for budget in (4, 10, 1024))
     cases.extend((loop, budget) for budget in (0, 1, 4, 9, 27, 1024))
     results = {}

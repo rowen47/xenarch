@@ -265,3 +265,19 @@ and status for nine scenarios on RV64 and AArch64, across all backends in
 optimized and ASan/UBSan builds. The new cases cover first and last lines,
 line-numbered basic regex matches, no match, and malformed regex syntax.
 The allocator guard fault comparison also passed on both guests.
+
+## Static Lua 5.4.9
+
+- `make lua-app` passed for both guests and all three backends in optimized
+  and ASan/UBSan builds. It compares the CLI, staged scripts, formatted
+  numeric output, nonzero exit status, and signal-state probes against
+  pinned QEMU and checked expectations. The local ASan run disabled leak
+  detection. Separate Xenarch-only cases verify the file and subprocess
+  restrictions without running those denial probes under QEMU.
+- AArch64 lockstep passed 79 cases, 4,836 retirements, and 234 multi-step
+  native exits. The new vectors include division exceptional results,
+  subnormal and halfway rounding, signed zero, fused cancellation and
+  NaN priority, saturation after conversion, and conditional FP compare.
+- RV64 lockstep passed 76 fixtures per tested backend and 41 native block
+  runs. All 95 selected architectural signatures, both compiled workload
+  oracles, 72 CLI fixtures, and the existing utility regressions passed.

@@ -304,11 +304,31 @@ std::optional<ir::Operation> decode(std::uint32_t word) {
         return LaneShiftLeft{vd, vn, static_cast<std::uint8_t>(field(word, 16, 6))};
     }
     const auto fp_bytes = static_cast<std::uint8_t>(field(word, 22) ? 8 : 4);
+    if ((word & 0xff800000U) == 0x1f000000U) {
+        return FpFused{vd, vn, vm, static_cast<std::uint8_t>(field(word, 10, 5)), fp_bytes,
+                       field(word, 21) != field(word, 15), field(word, 21) != 0};
+    }
+    switch (word & 0xffbffc00U) {
+    case 0x1e20c000U: return FpUnary{vd, vn, fp_bytes, FpUnaryKind::absolute};
+    case 0x1e214000U: return FpUnary{vd, vn, fp_bytes, FpUnaryKind::negate};
+    case 0x1e21c000U: return FpUnary{vd, vn, fp_bytes, FpUnaryKind::square_root};
+    case 0x1e24c000U: return FpUnary{vd, vn, fp_bytes, FpUnaryKind::ceil};
+    case 0x1e254000U: return FpUnary{vd, vn, fp_bytes, FpUnaryKind::floor};
+    case 0x1e25c000U: return FpUnary{vd, vn, fp_bytes, FpUnaryKind::truncate};
+    default: break;
+    }
     switch (word & 0xffa0fc00U) {
     case 0x1e200800U: return FpBinary{vd, vn, vm, fp_bytes, FpBinaryKind::multiply};
+    case 0x1e201800U: return FpBinary{vd, vn, vm, fp_bytes, FpBinaryKind::divide};
     case 0x1e202800U: return FpBinary{vd, vn, vm, fp_bytes, FpBinaryKind::add};
     case 0x1e203800U: return FpBinary{vd, vn, vm, fp_bytes, FpBinaryKind::subtract};
     default: break;
+    }
+    if ((word & 0x7fbefc00U) == 0x1e380000U) {
+        return FpToInteger{rd.index, vn, fp_bytes, width, field(word, 16) == 0};
+    }
+    if ((word & 0xdfbffc00U) == 0x5ea1b800U) {
+        return FpToInteger{vd, vn, fp_bytes, fp_bytes == 8 ? x64 : w32, field(word, 29) == 0, true};
     }
     if ((word & 0x7fbefc00U) == 0x1e220000U) {
         return FpFromInteger{vd, fp_bytes, rn, width, field(word, 16) == 0};
@@ -329,6 +349,10 @@ std::optional<ir::Operation> decode(std::uint32_t word) {
         if (zero && vm != 0) return {};
         return FpCompare{vn, vm, static_cast<std::uint8_t>(field(word, 22) ? 8 : 4),
                          zero, field(word, 4) != 0};
+    }
+    if ((word & 0xffa00c00U) == 0x1e200400U) {
+        return FpCompare{vn, vm, fp_bytes, false, field(word, 4) != 0,
+                         static_cast<FlagCondition>(field(word, 12, 4)), static_cast<std::uint8_t>(field(word, 0, 4))};
     }
     if (word == 0xd4000001U) return Effect::environment_call;
     if ((word & 0xffe0001fU) == 0xd4200000U) return Effect::breakpoint;

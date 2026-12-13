@@ -283,3 +283,15 @@
   backends in optimized and ASan/UBSan builds. The allocator guard fault
   also matched. These comparisons remain part of the optional local
   application suite.
+
+## Advanced applications · static Lua
+
+- The original Lua 5.4.9 CLI runs with stock musl on RV64 and AArch64.
+  The staged scripts cover recursion, tables, coroutines, numeric math,
+  strings, garbage collection and read-only inputs.
+- Added a deterministic realtime clock, guest-only SIGINT disposition
+  and signal masks. AArch64 gained the verified default-profile scalar
+  operations reached by Lua and musl. The new FP operations use checked
+  execution under the native backend.
+- Optimized regressions, Lua and BusyBox comparisons, 95 selected RV64
+  signatures, 79 AArch64 QEMU cases and the RV64 lockstep suites passed.

@@ -15,6 +15,7 @@ constexpr std::uint64_t heap_limit = 1024U * 1024U;
 constexpr std::uint64_t mapping_size = 16U * 1024U * 1024U;
 constexpr std::uint64_t mapping_limit = anonymous_mapping_base + mapping_size;
 constexpr std::size_t max_io_vectors = 64;
+constexpr std::uint64_t unblockable_signals = (std::uint64_t{1} << (9 - 1)) | (std::uint64_t{1} << (19 - 1));
 
 struct IoSlice { std::uint64_t address, length; };
 
@@ -35,6 +36,59 @@ std::optional<std::vector<IoSlice>> io_vectors(const Memory& memory,
 bool is_open(const LinuxProcess& process, std::uint64_t fd) {
     if (fd < 3) return process.standard_open[fd];
     return fd - 3 < process.descriptors.size() && process.descriptors[fd - 3].has_value();
+}
+
+void encode_word(std::span<std::uint8_t, 8> bytes, std::uint64_t value) {
+    for (unsigned i = 0; i < bytes.size(); ++i) bytes[i] = static_cast<std::uint8_t>(value >> (8 * i));
+}
+
+std::uint64_t realtime(Memory& memory, std::uint64_t clock, std::uint64_t address) {
+    if (clock != 0) return error(EINVAL); // CLOCK_REALTIME only.
+    constexpr std::uint64_t virtual_epoch = 946684800; // 2000-01-01 UTC.
+    std::array<std::uint8_t, 16> time{};
+    encode_word(std::span(time).first<8>(), virtual_epoch);
+    return memory.write(address, time) ? 0 : error(EFAULT);
+}
+
+std::uint64_t signal_mask(Memory& memory, LinuxProcess& process, std::uint64_t operation,
+                          std::uint64_t input, std::uint64_t output, std::uint64_t size) {
+    if (size != 8 || (input != 0 && operation > 2)) return error(EINVAL);
+    std::array<std::uint8_t, 8> next{}, prior{};
+    if (input != 0 && !memory.read(input, next)) return error(EFAULT);
+    encode_word(prior, process.blocked_signals);
+    if (output != 0 && !memory.write(output, prior)) return error(EFAULT);
+    if (input != 0) {
+        const auto filtered = little_endian(next) & ~unblockable_signals;
+        switch (operation) {
+        case 0: process.blocked_signals |= filtered; break;
+        case 1: process.blocked_signals &= ~filtered; break;
+        case 2: process.blocked_signals = filtered; break;
+        }
+    }
+    return 0;
+}
+
+// Lua registers a SIGINT disposition around protected calls. This profile
+// round-trips the guest disposition and mask without delivering signals.
+std::uint64_t signal_action(Machine& machine, std::uint64_t signal, std::uint64_t input,
+                            std::uint64_t output, std::uint64_t size) {
+    if (size != 8 || signal != 2) return error(EINVAL);
+    auto& memory = machine.memory;
+    auto& current = machine.process->interrupt_action;
+    const bool restorer = machine.profile == GuestProfile::aarch64;
+    const auto width = restorer ? 32U : 24U;
+    std::array<std::uint8_t, 32> next{};
+    if (input != 0) {
+        if (!memory.read(input, std::span(next).first(width))) return error(EFAULT);
+        constexpr std::uint64_t restart = 0x10000000, use_restorer = 0x04000000;
+        const auto flags = little_endian(std::span(next).subspan<8, 8>());
+        if ((flags & ~(restart | (restorer ? use_restorer : 0))) != 0) return error(EINVAL);
+        auto mask = std::span<std::uint8_t, 8>(next.data() + width - 8, 8);
+        encode_word(mask, little_endian(mask) & ~unblockable_signals);
+    }
+    if (output != 0 && !memory.write(output, std::span(current).first(width))) return error(EFAULT);
+    if (input != 0) current = next;
+    return 0;
 }
 
 std::uint64_t page_round(std::uint64_t size) {
@@ -178,6 +232,9 @@ std::optional<std::uint64_t> process_call(Machine& machine, const LinuxRegisters
         return slices ? read_input(memory, process, a0, *slices) : error(EFAULT);
     }
     case 96: return 1; // set_tid_address for the single guest thread.
+    case 113: return realtime(memory, a0, a1); // clock_gettime
+    case 134: return signal_action(machine, a0, a1, a2, machine.cpu.reg(abi.arg3)); // rt_sigaction
+    case 135: return signal_mask(memory, process, a0, a1, a2, machine.cpu.reg(abi.arg3)); // rt_sigprocmask
     case 214: return set_break(memory, process, a0);
     case 215: { // munmap a whole anonymous mapping
         const auto mapping = process.mappings.find(a0);

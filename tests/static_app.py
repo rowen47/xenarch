@@ -11,17 +11,23 @@ from guest_toolchain import ROOT
 from qemu_gdb import AARCH64_CPU, AARCH64_SHA256, verify_reference
 
 
+def extract_source(archives, directory, name, expected):
+    path = archives / (name + ".tar.gz")
+    if hashlib.sha256(path.read_bytes()).hexdigest() != expected:
+        raise RuntimeError(f"source archive checksum mismatch for {path.name}")
+    with tarfile.open(path) as archive:
+        archive.extractall(directory, filter="data")
+    return directory / name
+
+
+def musl_source(archives, directory):
+    return extract_source(archives, directory, "musl-1.2.5",
+                          "a9a118bbe84d8764da0ea0d28b3ab3fae8477fc7e4085d90102b8596fc7c75e4")
+
+
 def sources(archives, directory):
-    for name, expected in (
-        ("musl-1.2.5", "a9a118bbe84d8764da0ea0d28b3ab3fae8477fc7e4085d90102b8596fc7c75e4"),
-        ("sbase-0.1", "86f6bb67bcc7df3ba7a3f11da72eaeb2cf58c23e9a35a7dbcd316395d934c634"),
-    ):
-        path = archives / (name + ".tar.gz")
-        if hashlib.sha256(path.read_bytes()).hexdigest() != expected:
-            raise RuntimeError(f"source archive checksum mismatch for {path.name}")
-        with tarfile.open(path) as archive:
-            archive.extractall(directory, filter="data")
-    return directory / "musl-1.2.5", directory / "sbase-0.1"
+    return musl_source(archives, directory), extract_source(archives, directory, "sbase-0.1",
+                          "86f6bb67bcc7df3ba7a3f11da72eaeb2cf58c23e9a35a7dbcd316395d934c634")
 
 
 def build_runtime(directory, musl, arch, compiler_dir, binutils_dir, flags):
@@ -44,7 +50,7 @@ def build_runtime(directory, musl, arch, compiler_dir, binutils_dir, flags):
          f"RANLIB={ranlib}", "CFLAGS=" + " ".join(["-O2", "-fno-tree-vectorize", *flags])], "libc.log")
     run(["make", "-j4", "lib/libc.a", "obj/crt/crt1.o", "obj/crt/crti.o", "obj/crt/crtn.o"], "libc.log")
 
-    def build(name, inputs, compiler_runtime=None, scalar_memory=True):
+    def build(name, inputs, compiler_runtime=None, scalar_memory=True, extra_flags=()):
         inputs = list(inputs)
         scalar_inputs = []
         if arch == "aarch64" and scalar_memory:
@@ -55,7 +61,7 @@ def build_runtime(directory, musl, arch, compiler_dir, binutils_dir, flags):
             scalar = ["-mgeneral-regs-only"] if source in scalar_inputs else []
             obj = name + "-" + source.with_suffix(".o").name
             run([gcc, cross_bin, "-O2", "-ffreestanding", "-fno-pie", "-fno-stack-protector",
-                 "-fno-tree-loop-distribute-patterns", "-fno-tree-vectorize", *scalar, *flags, "-nostdinc",
+                 "-fno-tree-loop-distribute-patterns", "-fno-tree-vectorize", *scalar, *flags, *extra_flags, "-nostdinc",
                  "-isystem", musl / f"arch/{arch}", "-isystem", musl / "arch/generic",
                  "-isystem", "obj/include", "-isystem", musl / "include",
                  "-D_DEFAULT_SOURCE", "-c", "-o", obj, source], name + ".log")
