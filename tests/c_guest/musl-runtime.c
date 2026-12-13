@@ -19,8 +19,14 @@ int main(int argc, char **argv)
         if (larger[i] != (unsigned char)(i + 1)) return 5;
     }
     larger[191 * 1024] = 99;
-    unsigned sum = larger[17] + larger[191 * 1024];
-    free(larger);
+    unsigned char *largest = realloc(larger, 384 * 1024);
+    if (!largest) {
+        free(larger);
+        return 8;
+    }
+    if (largest[17] != 18 || largest[191 * 1024] != 99) return 9;
+    unsigned sum = largest[17] + largest[191 * 1024];
+    free(largest);
     FILE *in = fopen(argv[1], "r");
     if (!in) return 6;
     unsigned value;

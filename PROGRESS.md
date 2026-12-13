@@ -240,3 +240,17 @@
 - Stock lexical sort native medians were 42.87 ms on RV64 and 47.24 ms on
   AArch64. The paired CPU-pinned graph and kernel results and raw sample
   paths are in [BENCHMARKS.md](BENCHMARKS.md).
+
+## v0.2 mapped musl allocation growth
+
+- The stock-musl checkpoint `bf34f10` passed hosted CI.
+- Large-to-large musl `realloc` reached unsupported syscall 216 on both
+  guests. The bounded process profile now grows, shrinks and moves whole
+  tracked anonymous read/write mappings. It preserves payload bytes,
+  zero-fills growth and invalidates cached native windows on a change.
+- Both guest runtime probes and direct remap fixtures matched pinned QEMU
+  on all three backends. Regressions cover the relocated source fault,
+  retirement budget and reservations. Optimized and ASan/UBSan runs,
+  the selected signatures, independent lockstep, and the existing app
+  matrices passed. Address-hole reuse and wider mapping operations remain
+  outside the profile.

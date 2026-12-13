@@ -12,7 +12,8 @@ namespace {
 constexpr std::uint64_t error(unsigned code) { return std::uint64_t{0} - code; }
 constexpr unsigned data_permissions = static_cast<unsigned>(Access::read) | static_cast<unsigned>(Access::write);
 constexpr std::uint64_t heap_limit = 1024U * 1024U;
-constexpr std::uint64_t mapping_limit = 0x0000400001000000ULL;
+constexpr std::uint64_t mapping_size = 16U * 1024U * 1024U;
+constexpr std::uint64_t mapping_limit = anonymous_mapping_base + mapping_size;
 constexpr std::size_t max_io_vectors = 64;
 
 struct IoSlice { std::uint64_t address, length; };
@@ -52,6 +53,37 @@ std::uint64_t set_break(Memory& memory, LinuxProcess& process, std::uint64_t req
     }
     process.program_break = requested;
     return requested;
+}
+
+std::uint64_t remap_anonymous(Memory& memory, LinuxProcess& process, std::uint64_t base,
+                              std::uint64_t old_size, std::uint64_t requested, std::uint64_t flags) {
+    constexpr std::uint64_t may_move = 1;
+    if (old_size == 0 || old_size > mapping_size || requested == 0 || (flags & ~may_move) != 0) {
+        return error(EINVAL);
+    }
+    const auto mapping = process.mappings.find(base);
+    if (mapping == process.mappings.end() || page_round(old_size) != mapping->second ||
+        !memory.allows(base, mapping->second, Access::read) || !memory.allows(base, mapping->second, Access::write)) {
+        return error(EFAULT);
+    }
+    if (requested > mapping_size) return error(ENOMEM);
+    const auto size = page_round(requested);
+    if (size <= mapping_limit - base && memory.resize_data(base, size)) {
+        mapping->second = size;
+        process.next_mapping = std::max(process.next_mapping, base + size);
+        return base;
+    }
+
+    const auto destination = process.next_mapping;
+    if (flags != may_move || size > mapping_limit - destination || !memory.remap_data(base, destination, size)) {
+        return error(ENOMEM);
+    }
+    auto moved = process.mappings.extract(mapping);
+    moved.key() = destination;
+    moved.mapped() = size;
+    process.mappings.insert(std::move(moved));
+    process.next_mapping += size;
+    return destination;
 }
 
 std::uint64_t open_input(const Machine& machine, LinuxProcess& process, std::uint64_t directory,
@@ -154,6 +186,7 @@ std::optional<std::uint64_t> process_call(Machine& machine, const LinuxRegisters
         process.mappings.erase(mapping);
         return 0;
     }
+    case 216: return remap_anonymous(memory, process, a0, a1, a2, machine.cpu.reg(abi.arg3));
     case 222: { // mmap anonymous private data pages
         constexpr std::uint64_t anonymous_private = 0x22;
         constexpr std::uint64_t fixed = 0x10;

@@ -41,6 +41,7 @@ retain natural alignment and SP-based addressing retains the independent
 | `set_tid_address` 96 | Returns a fixed single-thread TID of 1 for runtime startup. |
 | `brk` 214 | Up to 1 MiB of page-rounded read/write heap after the image. Failure returns the existing break. |
 | `mmap` 222 and `munmap` 215 | Private anonymous mappings from one bounded 16 MiB address arena, with optional read/write permissions and whole-mapping removal. A fixed mapping is allowed solely to replace the first allocated heap page with a one-page `PROT_NONE` guard for musl mallocng. Executable and file-backed mappings are rejected. |
+| `mremap` 216 | Whole tracked anonymous read/write mappings only. The page-rounded sizes must be positive. Flags are zero or `MREMAP_MAYMOVE`. A move preserves the existing bytes, clears the original range and zero-fills newly mapped bytes. Mapping changes invalidate translations and reservations. The arena allocates increasing addresses and leaves reclaimed holes unused. |
 
 Up to 16 immutable named inputs can be preloaded, with 1 MiB total. Names
 are opaque and the guest cannot resolve them through the host filesystem.

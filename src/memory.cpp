@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <iterator>
 #include <limits>
+#include <utility>
 
 namespace xenarch {
 
@@ -33,21 +34,38 @@ bool Memory::map(std::uint64_t base, std::uint64_t size, unsigned permissions,
 }
 
 bool Memory::resize_data(std::uint64_t base, std::uint64_t size) {
+    return remap_data(base, base, size);
+}
+
+bool Memory::remap_data(std::uint64_t base, std::uint64_t destination, std::uint64_t size) {
     const auto region = regions_.find(base);
-    if (region == regions_.end() || (region->second.permissions & static_cast<unsigned>(Access::execute)) != 0) {
+    if (region == regions_.end() || (size == 0 && base != destination) ||
+        (region->second.permissions & static_cast<unsigned>(Access::execute)) != 0) {
         return false;
     }
     const auto prior_size = region->second.bytes.size();
-    if (size == prior_size) return true;
-    if (size > capacity_ - (used_ - prior_size) || size > std::numeric_limits<std::uint64_t>::max() - base) {
+    if (base == destination && size == prior_size) return true;
+    if (size > capacity_ - (used_ - prior_size) ||
+        size > std::numeric_limits<std::uint64_t>::max() - destination) {
         return false;
     }
-    const auto next = std::next(region);
-    if (next != regions_.end() && size > next->first - base) return false;
-    if (size == 0) regions_.erase(region);
-    else {
+    const auto next = base == destination ? std::next(region) : regions_.lower_bound(destination);
+    if (next != regions_.end() && size > next->first - destination) return false;
+    if (destination != base && next != regions_.begin()) {
+        const auto prior = std::prev(next);
+        if (destination - prior->first < prior->second.bytes.size()) return false;
+    }
+
+    if (size == 0) {
+        regions_.erase(region);
+    } else {
         region->second.bytes.resize(static_cast<std::size_t>(size));
         region->second.guard_prefix = std::min<std::size_t>(region->second.guard_prefix, size);
+        if (base != destination) {
+            auto moved = regions_.extract(region);
+            moved.key() = destination;
+            regions_.insert(std::move(moved));
+        }
     }
     used_ = used_ - prior_size + static_cast<std::size_t>(size);
     ++mapping_generation_;

@@ -18,6 +18,7 @@ struct GuestFile {
 inline constexpr std::size_t max_guest_files = 16;
 inline constexpr std::size_t max_guest_file_bytes = 1024U * 1024U;
 inline constexpr std::uint64_t guest_page_size = 4096;
+inline constexpr std::uint64_t anonymous_mapping_base = 0x0000400000000000ULL;
 
 /// An explicit process configuration. File names identify immutable guest
 /// inputs, and the caller supplies all argument and environment strings.
@@ -37,7 +38,7 @@ struct LinuxProcess {
     std::array<bool, 3> standard_open{true, true, true};
     std::uint64_t heap_base{};
     std::uint64_t program_break{};
-    std::uint64_t next_mapping{0x0000400000000000ULL};
+    std::uint64_t next_mapping{anonymous_mapping_base};
     std::map<std::uint64_t, std::uint64_t> mappings;
 };
 

@@ -25,6 +25,9 @@ public:
              std::span<const std::uint8_t> initial = {});
     /// Resize or remove an existing data region by its exact base address.
     bool resize_data(std::uint64_t base, std::uint64_t size);
+    /// Move a data region to a disjoint base, preserving its contents and permissions.
+    /// Growth zero-fills the tail. A rejected move leaves the original region intact.
+    bool remap_data(std::uint64_t base, std::uint64_t destination, std::uint64_t size);
     /// Replace an existing data prefix with zeroed, inaccessible bytes.
     bool guard_data_prefix(std::uint64_t base, std::uint64_t size);
     std::uint64_t mapping_generation() const { return mapping_generation_; }

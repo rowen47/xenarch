@@ -220,3 +220,21 @@ signaling NaNs, signed zero, subnormals, infinity, and both scalar widths.
   interpreter and native backends, and 41 native block runs. The 95
   adapted architectural signatures and both compiled workloads passed.
   The independent reservation sequences passed on both guests.
+
+## Whole anonymous mapping resize and relocation
+
+- A second musl `realloc` grew an existing mapped allocation from 192
+  KiB to 384 KiB. Pinned QEMU traced syscall 216 on both targets. Xenarch
+  previously stopped at that syscall. The updated fixture checks payload
+  preservation, deallocation, formatted output and exit status.
+- The direct guest fixture verifies failed resizing preserves bytes and
+  that shrinking and regrowing clears the truncated pages. Pinned QEMU
+  RV64 reported `ENOMEM` for zero requested size. Xenarch's bounded
+  profile returns `EINVAL` for that input. The cross-engine test compares
+  failure and unchanged memory, and the core test checks the exact local
+  error policy.
+- Core tests force relocation with adjacent mappings. They cover
+  permissions, accounting, invalid arguments, invalidation and preserved
+  data, plus a repeat native access to the unmapped old address at the
+  same guest PC. Optimized and ASan/UBSan runs passed 40,351 assertions
+  each on the interpreter and portable blocks and 40,360 on native.

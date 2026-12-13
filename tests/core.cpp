@@ -174,6 +174,19 @@ void memory() {
     check(!memory.fetch(104, buffer) && memory.fetch(108, buffer));
     check(memory.write(ones, {}));
 
+    memory.reserve(100, 4);
+    const auto generation = memory.mapping_generation();
+    check(!memory.remap_data(100, 98, 4)); // Overlap with the source.
+    check(!memory.remap_data(100, 110, 4)); // Overlap with executable memory.
+    check(!memory.remap_data(108, 80, 4)); // Cannot relocate code.
+    check(!memory.remap_data(100, 80, 9)); // Capacity still applies.
+    check(!memory.remap_data(100, ones - 1, 4));
+    check(memory.mapping_generation() == generation && memory.matches_reservation(100, 4));
+    check(memory.remap_data(100, 80, 8));
+    check(memory.mapping_generation() == generation + 1 && !memory.has_reservation());
+    check(memory.read(80, buffer) && buffer == data && !memory.allows(100, 1, Access::read));
+    check(memory.read(84, buffer) && buffer == std::array<std::uint8_t, 4>{});
+
     constexpr std::array<std::uint8_t, 8> sign_data{0x80, 0x80, 0x80, 0x80, 1, 2, 3, 0x80};
     constexpr std::array<std::uint64_t, 7> expected{
         0xffffffffffffff80ULL, 0xffffffffffff8080ULL, 0xffffffff80808080ULL,
@@ -581,6 +594,32 @@ void process_syscalls(GuestProfile profile, std::uint32_t instruction) {
     check(call(215, {mapping, 4097}) == 0 && !machine.memory.allows(mapping, 1, Access::read));
     const auto readonly = call(222, {0, 4096, 1, 0x22, ones, 0});
     check(guest_word(machine.memory, readonly) == 0 && !machine.memory.write(readonly, path));
+
+    const auto first = call(222, {0, 4096, 3, 0x22, ones, 0});
+    const auto adjacent = call(222, {0, 4096, 3, 0x22, ones, 0});
+    check(adjacent == first + 4096 && machine.memory.write(first, path));
+    check(machine.memory.write(adjacent, path));
+    const auto generation = machine.memory.mapping_generation();
+    check(call(216, {first, 4096, 0, 0}) == err(EINVAL));
+    check(call(216, {first, 4096, 8192, 3}) == err(EINVAL)); // No fixed replacement.
+    check(call(216, {first, 8192, 12288, 1}) == err(EFAULT)); // Exact tracked region.
+    check(call(216, {readonly, 4096, 8192, 1}) == err(EFAULT));
+    check(call(216, {first, 4096, ones, 1}) == err(ENOMEM));
+    check(call(216, {first, 4096, 8192, 0}) == err(ENOMEM));
+    check(call(216, {first, 1, 4096, 0}) == first);
+    check(machine.memory.mapping_generation() == generation);
+    check(guest_word(machine.memory, first) == guest_word(machine.memory, adjacent));
+
+    const auto moved = call(216, {first, 4096, 4097, 1});
+    check(moved == adjacent + 4096 && !machine.memory.allows(first, 1, Access::read));
+    check(machine.memory.mapping_generation() == generation + 1);
+    check(guest_word(machine.memory, moved) == guest_word(machine.memory, adjacent));
+    check(guest_word(machine.memory, moved + 4096) == 0 && !machine.memory.allows(moved, 8192, Access::execute));
+    check(machine.memory.write(moved + 4096, path));
+    check(call(216, {moved, 8192, 4096, 0}) == moved && !machine.memory.allows(moved + 4096, 1, Access::read));
+    check(call(216, {moved, 4096, 12288, 0}) == moved && guest_word(machine.memory, moved + 4096) == 0);
+    check(call(222, {0, 4096, 3, 0x22, ones, 0}) == moved + 12288);
+    check(call(215, {first, 4096}) == err(EINVAL) && call(215, {moved, 12288}) == 0);
 }
 
 void reservation_boundaries() {
@@ -606,10 +645,10 @@ void reservation_boundaries() {
 }
 
 void native_mapping_change() {
-    constexpr auto data = base + 0x8000;
-    for (const auto syscall : {214U, 222U}) {
-        // Prime the same translated LD twice. Shrink or guard the heap and
-        // revisit the cached target with the original physical backing address.
+    for (const auto syscall : {214U, 216U, 222U}) {
+        const auto data = syscall == 216 ? anonymous_mapping_base : base + 0x8000;
+        // Prime the same translated LD twice. Shrink, move, or guard its data
+        // and then revisit the cached target with the original guest address.
         auto machine = program({
             imm(0x03, 3, 0, 3, 4), branch(0, 12), 0x73,
             jump(0, static_cast<unsigned>(-12)), imm(0x13, 0, 1, 1, 0),
@@ -618,16 +657,25 @@ void native_mapping_change() {
         auto& process = machine.process.emplace();
         process.heap_base = data;
         process.program_break = data + 8192;
-        check(machine.memory.map(data, 8192, r | w));
+        if (syscall == 216) {
+            check(machine.memory.map(data, 4096, r | w) && machine.memory.map(data + 4096, 4096, r | w));
+            process.mappings.emplace(data, 4096);
+            process.mappings.emplace(data + 4096, 4096);
+            process.next_mapping = data + 8192;
+        } else {
+            check(machine.memory.map(data, 8192, r | w));
+        }
         machine.cpu.set_reg(4, data);
         machine.cpu.set_reg(10, data);
         machine.cpu.set_reg(11, 4096);
-        machine.cpu.set_reg(13, 0x32);
+        machine.cpu.set_reg(12, syscall == 216 ? 8192 : 0);
+        machine.cpu.set_reg(13, syscall == 216 ? 1 : 0x32);
         machine.cpu.set_reg(14, ones);
         machine.cpu.set_reg(17, syscall);
         const auto result = run_selected(machine, {.instruction_limit = 10});
         fault_is(result, Cause::load_access, data);
         check(result.retired == 8 && machine.cpu.pc == base);
+        if (syscall == 216) check(machine.cpu.reg(10) == data + 8192);
 #if defined(__linux__) && defined(__x86_64__)
         if (backend == Backend::native) check(result.native_memory_retired == 2);
 #endif

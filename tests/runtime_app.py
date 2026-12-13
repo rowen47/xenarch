@@ -107,6 +107,7 @@ def scenarios():
         "sort": [(("-ru", "lines.txt"), 0), (("-c", "lines.txt"), 1), (("-n", "numbers.txt"), 0)],
         "runtime": [(("number.txt",), 0)],
         "stock-memory": [((), 0)],
+        "anonymous-remap": [((), 0)],
     }
 
 
@@ -136,8 +137,10 @@ def main(executable, rv_qemu, arm_qemu, archives, packages, directory):
         extract_runtime(packages / target.package, target.checksum, {target.libgcc: libgcc})
         staging = inputs(work)
         cases = scenarios()
-        programs = [*upstream(sbase), ("runtime", [ROOT / "tests/c_guest/musl-runtime.c"]),
-                    ("stock-memory", [ROOT / "tests/c_guest/stock-memory.c"])]
+        guest_tests = ROOT / "tests/c_guest"
+        programs = [*upstream(sbase), ("runtime", [guest_tests / "musl-runtime.c"]),
+                    ("stock-memory", [guest_tests / "stock-memory.c"]),
+                    ("anonymous-remap", [guest_tests / "anonymous-remap.c"])]
         for name, source in programs:
             fixture = build(name, source, libgcc, scalar_memory=False)
             verify(executable, qemu, target, fixture, staging, cases[name])
