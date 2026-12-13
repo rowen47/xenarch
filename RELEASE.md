@@ -41,10 +41,14 @@ guest without a guest libc or sysroot. Paths can be overridden through
 
 Use the [upstream 3.9.1 archive](https://codeload.github.com/riscv/riscv-arch-test/tar.gz/refs/tags/3.9.1)
 as `build-tools/downloads/act-3.9.1.tar.gz`, or set `ACT_ARCHIVE`.
-The runners verify the QEMU binary and archive digests before use. Upstream
-test files stay in generated directories. Their licenses remain upstream.
-The tracked adapter reuses upstream instruction bodies, supplies Linux
-write/exit hooks, and selects mode-appropriate alignment padding.
+The runners verify the QEMU binary and archive digests before use. The Git
+tree contains the Xenarch adapter and fixture generators under [MIT](LICENSE).
+The runner reads upstream instruction bodies from the local archive, supplies
+Linux write/exit hooks, and selects mode-appropriate alignment padding. The
+archive carries the upstream copyright notices and license files. Follow the
+applicable upstream notices if redistributing test sources, binaries, or
+toolchain packages. Generated fixtures and local reference tools stay in
+ignored build directories.
 
 ```sh
 make architectural

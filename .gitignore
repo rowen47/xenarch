@@ -1,3 +1,21 @@
+# Build directories include workspace-local toolchains, fixtures and reports.
 /build/
 /build-*/
+
+# Local workspace settings and credentials.
+/.agents/
+/.aws/
+/.codex/
+.env
+.env.*
+!.env.example
+*.key
+*.pem
+
+# Generated files that may land outside a build directory.
 __pycache__/
+*.py[cod]
+/*.o
+/*.elf
+/core
+/core.[0-9]*

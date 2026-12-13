@@ -24,7 +24,9 @@ The hello fixture prints `hello from RV64I` and exits with status 42. Tracing an
 
 The [release notes and reproduction instructions](RELEASE.md) describe the
 supported execution profiles, optional toolchain, pinned reference corpus,
-cross-compiled C workload and the benchmark commands.
+cross-compiled C workload and the benchmark commands. The release exercises
+selected upstream architectural tests through a QEMU signature comparison.
+See the [test report](TEST_REPORT.md) for coverage and exclusions.
 
 ## Project references
 

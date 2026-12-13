@@ -62,3 +62,9 @@
 - The interleaved baseline comparison measured an 8.3× native gain on the checked load/store loop and a 3.1× gain on the RV64IM graph program relative to 629ab68. QEMU was faster on all five measured workloads.
 - The checkout occupies about 628 MiB with source, ignored builds, locally unpacked tools, the test archive, and retained signatures. All release work stayed in the checkout.
 - [Release instructions](RELEASE.md), [technical review](docs/REVIEW.md), and [prior-art assessment](PRIOR_ART.md#experimental-sprint-assessment) document the supported scope and remaining research questions.
+
+## Private publication preparation
+
+- Inspected every tracked path and every existing Git object before publication. Credential patterns and opaque-token checks found no suspected secrets. Workspace paths, downloaded tools, binaries and generated caches were absent from tracked history. Commit headers used the synthetic project identity.
+- Extended the ignore rules for local credentials, workspace settings, and stray generated outputs. Clarified upstream test attribution and the scope of the architectural signature results. The local toolchains, testcase sources, checksums and experimental release tag were retained.
+- The standard regression rerun passed 72 CLI fixture runs, the core suites, and ten QEMU process comparisons. No publication actions were taken.
