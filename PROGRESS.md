@@ -224,3 +224,19 @@
   unordered comparisons, signed zero, subnormals, infinity and sticky
   invalid-operation flags. Fractional parsing still reaches unsupported
   vector initialization and arithmetic paths.
+
+## v0.2 stock musl memory routines
+
+- The numeric sort checkpoint `7fea7df` passed hosted CI.
+- Stock musl 1.2.5 memory routines now run on both guests. AArch64 uses
+  checked unaligned ordinary process accesses, D/Q vector pairs, byte
+  duplication, lane extraction and the no-DC-ZVA runtime path.
+- The four upstream sbase utilities and minimal BusyBox 1.36.1 echo, cat,
+  cksum and wc matched pinned QEMU on all backends. New probes cover
+  unaligned copies, full-page crossings and partial paired-store faults.
+- The optimized and ASan/UBSan checks passed. QEMU also verified 51
+  AArch64 cases, 76 RV64 instruction fixtures per tested backend, 41 RV64
+  native-block runs, and 95 adapted architectural signatures.
+- Stock lexical sort native medians were 42.87 ms on RV64 and 47.24 ms on
+  AArch64. The paired CPU-pinned graph and kernel results and raw sample
+  paths are in [BENCHMARKS.md](BENCHMARKS.md).

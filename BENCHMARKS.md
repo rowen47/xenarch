@@ -218,3 +218,29 @@ Reproduce with `PYTHONPATH=tests taskset -c 8 python3 tools/benchmark_sbase.py
 build/xenarch build-tools/qemu/usr/bin/qemu-riscv64 build-tools/qemu-arm/usr/bin/qemu-aarch64
 build/runtime-app PATH_TO_PREVIOUS_XENARCH` after `make runtime-app`.
 Raw samples are stored in `build/runtime-app/sort-performance.json`.
+
+## Stock musl build and freestanding recheck
+
+Five rotated samples after warm-up on the same pinned CPU. Times are
+end-to-end milliseconds including startup and translation. The lexical
+sort now uses stock musl on both guests, including AArch64 SIMD memory
+routines, so the earlier generic AArch64 build is a separate data point.
+QEMU 8.2.2 and all Xenarch backends ran identical binaries for each row.
+
+| Workload | Guest | Interpreter | Blocks | Native | Native at `62022b0` | v0.1 native | QEMU |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| sbase lexical sort | RV64 | 244.36 | 147.00 | 42.87 | — | — | 9.30 |
+| sbase lexical sort | AArch64 | 197.84 | 131.37 | 47.24 | — | — | 10.73 |
+| Paths | RV64 | 768.31 | 180.07 | 36.52 | 34.41 | 44.80 | 10.39 |
+| Paths | AArch64 | 739.80 | 193.10 | 34.03 | 34.38 | — | 13.21 |
+| Sort/matrix/recursive checksum | RV64 | 69.32 | 17.93 | 5.17 | 4.97 | 5.85 | 3.62 |
+| Sort/matrix/recursive checksum | AArch64 | 61.16 | 17.99 | 7.02 | 6.60 | — | 4.37 |
+
+Native sort samples ranged from 42.66–42.89 ms on RV64 and 47.00–47.62
+ms on AArch64. AArch64 retired 55.0% of sort instructions in generated code
+and counted 84,995 guards taking the checked path. RV64 retired 72.9% in
+generated code. The RV64 graph measured 6% slower than `62022b0`, with
+ranges of 36.08–36.58 ms and 34.19–35.06 ms respectively. The AArch64 kernel
+measured 6% slower with ranges of 6.76–7.12 ms and 6.49–6.76 ms. These
+samples do not isolate the source of either difference. Raw freestanding
+samples are in `build/multiarch-workloads/performance.json`.

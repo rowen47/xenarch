@@ -200,3 +200,23 @@ both targets. AArch64 stepped through 47 cases and verified 155 multi-step
 native exits. The scalar FP fixture exposes vector values through checked
 stores and cumulative FPSR through register moves. It covers quiet and
 signaling NaNs, signed zero, subnormals, infinity, and both scalar widths.
+
+## Stock musl memory routines
+
+- Optimized and ASan/UBSan runs passed 40,224 assertions each on the
+  interpreter and portable blocks and 40,232 on native. Both builds
+  passed 72 CLI fixtures and 10 QEMU exit/output comparisons. Local leak
+  detection was disabled.
+- All four unmodified sbase utilities and the musl runtime probe passed
+  on both guests and all three backends. The stock libc memory probe
+  checks `memset` and `memcpy` for 26 sizes at 16 alignments with boundary
+  sentinels, including page crossings. The four selected BusyBox applets
+  and the expected allocator guard fault matched QEMU on both guests.
+- AArch64 lockstep passed 51 cases with 1,754 retirements, 159
+  multi-instruction exits, five guard exits and 11 faults, including
+  first-element visibility on a faulting second paired store. The core
+  suite checks destination and base preservation on a faulting paired
+  load. RV64 lockstep passed 76 instruction fixtures each on the
+  interpreter and native backends, and 41 native block runs. The 95
+  adapted architectural signatures and both compiled workloads passed.
+  The independent reservation sequences passed on both guests.

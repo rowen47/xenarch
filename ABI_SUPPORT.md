@@ -26,6 +26,11 @@ bytes against the file-backed readable mapping. The guest C runtime builds
 the initial thread's TLS and zero-fills its uninitialized data. The runtime
 sets RV64 `tp` or AArch64 `TPIDR_EL0`.
 
+The AArch64 process profile allows unaligned ordinary integer and supported
+vector data transfers through checked guest memory. Exclusive accesses
+retain natural alignment and SP-based addressing retains the independent
+16-byte stack-pointer check.
+
 | Additional call | Policy |
 | --- | --- |
 | `openat` 56 | `AT_FDCWD` and read-only flags, including the guest's `O_LARGEFILE` and `O_CLOEXEC`. Exact matches against explicitly supplied guest names. |

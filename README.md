@@ -1,6 +1,6 @@
 # Xenarch
 
-Xenarch runs controlled RV64IM, RV64IMC, and AArch64 scalar integer ELF executables on an x86-64 Linux host. It includes a step interpreter and a portable translator that caches blocks of decoded operations. On Linux x86-64, an opt-in native backend emits host machine code for
+Xenarch runs controlled RV64IM, RV64IMC, and a bounded AArch64 ELF profile on an x86-64 Linux host. It includes a step interpreter and a portable translator that caches blocks of decoded operations. On Linux x86-64, an opt-in native backend emits host machine code for
 register operations, direct control flow and guarded loads and stores. All three
 share the same guest fault and syscall paths.
 
@@ -23,7 +23,7 @@ The hello fixture prints `hello from RV64I` and exits with status 42. Tracing an
 The opt-in `--linux` process profile provides a startup stack, static TLS,
 explicit arguments and environment, bounded memory mappings, and read-only
 staged inputs. The verified application matrix covers four original sbase
-utilities and three applets from a minimal static BusyBox build on both
+utilities and four applets from a minimal static BusyBox build on both
 architectures. [Process ABI](ABI_SUPPORT.md) · [Application matrix](docs/STATIC_APP.md)
 
 ## Experimental release

@@ -6,8 +6,8 @@
 4. Bring up another pinned static application with its standard runtime and native diagnostics. Extend syscall and ISA support from measured blockers, with a reference test per new boundary.
 5. Evaluate deterministic replay, reverse execution and profiling on a published corpus. Assess process isolation separately before accepting arbitrary untrusted guests.
 
-The current static application profile runs unmodified integer utility paths
-through a virtual input namespace. The next milestone is to run the stock
-AArch64 musl memory routines, using independent tests for the needed SIMD
-operations and their memory fault boundaries. Numeric formatting remains a
-separate scalar floating-point and ABI objective.
+The current profile runs verified integer utility paths with stock musl.
+The next AArch64 language-runtime milestone is the fractional numeric path
+through musl, with independent checks for arithmetic results and exception
+behavior. Expand process memory and atomic support as new workloads reach
+those boundaries.

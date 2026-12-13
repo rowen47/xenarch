@@ -746,6 +746,28 @@ void aarch64_memory_boundaries() {
     fault_is(failed, Cause::load_access, address + 8);
     check(failed.retired == 0 && load.cpu.pc == base && load.cpu.reg(32) == address &&
           load.cpu.reg(1) == 99 && load.cpu.reg(2) == 42);
+
+    auto unaligned = program({0xf9400020}); // LDR X0,[X1]
+    unaligned.profile = GuestProfile::aarch64;
+    constexpr std::array<std::uint8_t, 9> data{0xff, 1, 2, 3, 4, 5, 6, 7, 8};
+    check(unaligned.memory.map(address, data.size(), r, data));
+    unaligned.cpu.set_reg(2, address + 1);
+    fault_is(run_selected(unaligned, {.instruction_limit = 1}), Cause::load_misaligned, address + 1);
+    check(unaligned.cpu.pc == base);
+    unaligned.process.emplace();
+    const auto aligned_policy = run_selected(unaligned, {.instruction_limit = 1});
+    check(aligned_policy.retired == 1 && unaligned.cpu.reg(1) == 0x0807060504030201ULL);
+
+    auto vector = program({0xacc107e0}); // LDP Q0,Q1,[SP],#32
+    vector.profile = GuestProfile::aarch64;
+    check(vector.memory.map(address, 16, r) && vector.memory.map(address + 16, 16, w));
+    vector.cpu.set_reg(32, address);
+    vector.cpu.vectors[0].fill(5);
+    vector.cpu.vectors[1].fill(7);
+    const auto before = vector.cpu;
+    const auto vector_fault = run_selected(vector, {.instruction_limit = 1});
+    fault_is(vector_fault, Cause::load_access, address + 16);
+    check(vector_fault.retired == 0 && vector.cpu == before);
 }
 
 void shared_cache_profiles() {

@@ -120,18 +120,22 @@ std::optional<Operation> memory(std::uint32_t word) {
 
 std::optional<Operation> pair(std::uint32_t word) {
     const auto width = field(word, 30, 2);
+    const bool vector = field(word, 26) != 0;
     const auto mode = field(word, 23, 2);
     const bool load = field(word, 22) != 0;
     const unsigned rn = field(word, 5, 5), first = field(word, 0, 5), second = field(word, 10, 5);
-    if ((width != 0 && width != 2) || mode == 0 ||
+    if ((vector ? (width != 1 && width != 2) : (width != 0 && width != 2)) || mode == 0 ||
         (load && first == second) ||
-        (mode != 2 && rn != 31 && (rn == first || rn == second))) return {};
-    const auto bytes = static_cast<std::uint8_t>(width == 0 ? 4 : 8);
+        (!vector && mode != 2 && rn != 31 && (rn == first || rn == second))) return {};
+    const auto bytes = static_cast<std::uint8_t>(vector ? 4U << width : width == 0 ? 4 : 8);
     AddressForm address;
     address.base_alignment = rn == 31 ? 16 : 1;
     address.update = mode == 1 ? AddressUpdate::after : mode == 3 ? AddressUpdate::before : AddressUpdate::none;
-    return Pair{reg(first), reg(second), reg(rn, true), sign_extend<7>(field(word, 15, 7)) * bytes,
-                bytes, load, address};
+    const auto base = reg(rn, true);
+    const auto offset = sign_extend<7>(field(word, 15, 7)) * bytes;
+    if (vector) return VectorTransfer{base, offset, address, static_cast<std::uint8_t>(first),
+                                      bytes, load, static_cast<std::uint8_t>(second)};
+    return Pair{reg(first), reg(second), base, offset, bytes, load, address};
 }
 
 }
@@ -206,7 +210,7 @@ std::optional<ir::Operation> decode(std::uint32_t word) {
         return Exclusive{load ? rd : reg(status), reg(base, true), rd, size, load, false,
                          static_cast<std::uint8_t>(base == 31 ? 16 : 1), true};
     }
-    if ((word & 0x3e000000U) == 0x28000000U) return pair(word);
+    if ((word & 0x3a000000U) == 0x28000000U) return pair(word);
     if ((word & 0x3f000000U) == 0x18000000U) {
         const auto opc = field(word, 30, 2);
         if (opc == 3) return {};
@@ -248,6 +252,8 @@ std::optional<ir::Operation> decode(std::uint32_t word) {
     if ((word & 0xffffffe0U) == 0xd53b4400U) return FpRegister{rd, FpRegisterAccess::read_control};
     if ((word & 0xffffffe0U) == 0xd53b4420U) return FpRegister{rd, FpRegisterAccess::read_status};
     if ((word & 0xffffffe0U) == 0xd51b4420U) return FpRegister{rd, FpRegisterAccess::write_status};
+    // Report DC ZVA prohibited. This profile uses ordinary stores instead.
+    if ((word & 0xffffffe0U) == 0xd53b00e0U) return Integer{Alu::add, rd, zero, std::uint64_t{16}, x64};
     if ((word & 0x7ffffc00U) == 0x5ac00000U) return BitTransform{rd, rn, width, BitTransformKind::reverse};
     if ((word & 0x7ffffc00U) == 0x5ac01000U) return BitTransform{rd, rn, width, BitTransformKind::count_leading_zero};
     const auto vector_move = [&](bool to_vector, std::uint8_t bytes, std::uint8_t offset) {
@@ -271,6 +277,12 @@ std::optional<ir::Operation> decode(std::uint32_t word) {
     }
     if ((word & 0xffbffc00U) == 0x1e204000U) {
         return ScalarMove{vd, vn, static_cast<std::uint8_t>(field(word, 22) ? 8 : 4)};
+    }
+    if ((word & 0xbffffc00U) == 0x0e010c00U) {
+        return VectorDuplicateByte{rn, vd, static_cast<std::uint8_t>(field(word, 30) ? 16 : 8)};
+    }
+    if ((word & 0xffeffc00U) == 0x4e083c00U) {
+        return vector_move(false, 8, static_cast<std::uint8_t>(field(word, 20) ? 8 : 0));
     }
     if ((word & 0xffa0fc07U) == 0x1e202000U) {
         const bool zero = field(word, 3) != 0;

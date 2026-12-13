@@ -4,9 +4,9 @@
 
 `make runtime-app` builds original sbase 0.1 sources with musl 1.2.5 and
 pinned GCC libraries. Both architectures use standard libc startup and
-original diagnostics. AArch64 selects musl's own generic C `memcpy` and
-`memset` rather than the architecture's SIMD assembly. No application
-source is changed.
+original diagnostics. AArch64 uses musl's stock `memcpy` and `memset`.
+The emulator's virtual DCZID_EL0 selects the stock store loop for large
+zero fills. No application or libc source is changed.
 
 | Program and tested path | RV64 | AArch64 |
 | --- | --- | --- |
@@ -16,6 +16,7 @@ source is changed.
 | `sort -ru` and `sort -c`, lexical sort and disorder diagnostic | Pass | Pass |
 | `sort -n`, signed decimal integer fixture | Pass | Pass |
 | `musl-runtime.c`, calloc/realloc/free and integer fscanf/printf | Pass | Pass |
+| Stock `memcpy` and `memset`, 26 lengths at 16 offsets | Pass | Pass |
 
 Pass means all three Xenarch backends match pinned QEMU on stderr, stdout
 and status. The table covers the listed invocations. The AArch64 numeric
@@ -32,10 +33,10 @@ The RV package supplies the rv64imac/lp64 multilib.
 
 ## Minimal static BusyBox
 
-BusyBox 1.36.1 builds from original source with `echo`, `cat` and `cksum`
-enabled. All three match pinned QEMU on RV64 and AArch64 using each Xenarch
-backend. This configuration keeps the shell and networking applets disabled.
-It links musl and uses its generic memory routines on AArch64, as above.
+BusyBox 1.36.1 builds from original source with `echo`, `cat`, `cksum`
+and `wc` enabled. All four match pinned QEMU on RV64 and AArch64 using
+each Xenarch backend. This configuration keeps the shell and networking
+applets disabled and links stock musl.
 
 `make busybox-app` also checks the allocator guard. After one heap page is
 replaced by a fixed anonymous `PROT_NONE` mapping, the adjacent page remains
@@ -52,11 +53,9 @@ Place the following additional archives in `RUNTIME_PACKAGES`, normally
 | `rv-uapi.deb` | [Ubuntu RISC-V Linux UAPI headers](https://archive.ubuntu.com/ubuntu/pool/main/c/cross-toolchain-base/linux-libc-dev-riscv64-cross_6.8.0-25.25cross1_all.deb) |
 | `arm-uapi.deb` | [Ubuntu AArch64 Linux UAPI headers](https://archive.ubuntu.com/ubuntu/pool/main/c/cross-toolchain-base/linux-libc-dev-arm64-cross_6.8.0-25.25cross1_all.deb) |
 
-`make busybox-app BUSYBOX_ARGS=--stock-arm` omits the generic-memory
-selection and reproduces the unsupported `DUP V0.16B,W1` instruction
-(`0x4e010c20`) at the entry of musl's AArch64 `memset`. A broader stock
-AArch64 runtime needs SIMD register operations and its corresponding
-memory behavior in addition to the checked ABI transfers.
+`make busybox-app BUSYBOX_ARGS=--stock-arm` runs the AArch64 BusyBox
+verification only. The earlier `DUP V0.16B,W1` blocker was at the entry
+of musl's AArch64 `memset`. Its byte fill and pair stores are now covered.
 
 ## Original adapted cat and TLS regression
 

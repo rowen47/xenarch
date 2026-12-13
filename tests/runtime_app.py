@@ -106,6 +106,7 @@ def scenarios():
         "wc": [(("-lwc", "lines.txt", "other.txt"), 0), (("missing",), 1)],
         "sort": [(("-ru", "lines.txt"), 0), (("-c", "lines.txt"), 1), (("-n", "numbers.txt"), 0)],
         "runtime": [(("number.txt",), 0)],
+        "stock-memory": [((), 0)],
     }
 
 
@@ -114,7 +115,8 @@ def verify(executable, qemu, target, fixture, staging, cases):
         expected = outcome([qemu, "-cpu", target.cpu, fixture.name, *arguments], fixture.parent)
         assert expected[0] == status, (fixture, arguments, expected)
         for backend in BACKENDS:
-            command = [executable, "--backend", backend, "--linux", *staging, fixture, *arguments]
+            command = [executable, "--backend", backend, "--max-instructions", "8000000",
+                       "--linux", *staging, fixture, *arguments]
             actual = outcome(command, fixture.parent)
             assert actual == expected, (fixture, arguments, backend, actual[0], expected[0],
                                         len(actual[1]), len(expected[1]), actual[2], expected[2])
@@ -134,8 +136,10 @@ def main(executable, rv_qemu, arm_qemu, archives, packages, directory):
         extract_runtime(packages / target.package, target.checksum, {target.libgcc: libgcc})
         staging = inputs(work)
         cases = scenarios()
-        for name, source in [*upstream(sbase), ("runtime", [ROOT / "tests/c_guest/musl-runtime.c"])]:
-            fixture = build(name, source, libgcc)
+        programs = [*upstream(sbase), ("runtime", [ROOT / "tests/c_guest/musl-runtime.c"]),
+                    ("stock-memory", [ROOT / "tests/c_guest/stock-memory.c"])]
+        for name, source in programs:
+            fixture = build(name, source, libgcc, scalar_memory=False)
             verify(executable, qemu, target, fixture, staging, cases[name])
             print(f"{target.arch}: {name} matched pinned QEMU on all three backends", flush=True)
 

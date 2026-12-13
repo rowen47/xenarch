@@ -273,6 +273,9 @@ std::optional<Fault> apply(Machine& machine, const Instruction& instruction, uns
                            const RunOptions& options, std::size_t& output_used, RunResult& result) {
     auto& cpu = machine.cpu;
     auto next = cpu.pc + instruction.length;
+    const auto memory_alignment = [&](unsigned width) {
+        return machine.profile == GuestProfile::aarch64 && machine.process ? 1U : width;
+    };
     const auto fault = std::visit([&](const auto& op) -> std::optional<Fault> {
         using T = std::decay_t<decltype(op)>;
         if constexpr (std::is_same_v<T, Integer>) {
@@ -301,7 +304,7 @@ std::optional<Fault> apply(Machine& machine, const Instruction& instruction, uns
             cpu.set_reg(op.destination.index, (cpu.pc & op.base_mask) + op.offset);
         } else if constexpr (std::is_same_v<T, Load>) {
             const auto [address, updated] = resolve_address(cpu, op.base, op.offset, op.address);
-            if (auto invalid = data_alignment(cpu, op.base, op.address, address, op.bytes, true)) return invalid;
+            if (auto invalid = data_alignment(cpu, op.base, op.address, address, memory_alignment(op.bytes), true)) return invalid;
             std::array<std::uint8_t, 8> buffer{};
             const auto bytes = std::span(buffer).first(op.bytes);
             if (!machine.memory.read(address, bytes)) return Fault{Cause::load_access, address};
@@ -310,7 +313,7 @@ std::optional<Fault> apply(Machine& machine, const Instruction& instruction, uns
             if (op.address.update != AddressUpdate::none) cpu.set_reg(op.base.index, updated);
         } else if constexpr (std::is_same_v<T, Store>) {
             const auto [address, updated] = resolve_address(cpu, op.base, op.offset, op.address);
-            if (auto invalid = data_alignment(cpu, op.base, op.address, address, op.bytes, false)) return invalid;
+            if (auto invalid = data_alignment(cpu, op.base, op.address, address, memory_alignment(op.bytes), false)) return invalid;
             std::array<std::uint8_t, 8> buffer{};
             const auto bytes = std::span(buffer).first(op.bytes);
             put_bytes(bytes, cpu.reg(op.source.index));
@@ -318,7 +321,7 @@ std::optional<Fault> apply(Machine& machine, const Instruction& instruction, uns
             if (op.address.update != AddressUpdate::none) cpu.set_reg(op.base.index, updated);
         } else if constexpr (std::is_same_v<T, Pair>) {
             const auto [address, updated] = resolve_address(cpu, op.base, op.offset, op.address);
-            if (auto invalid = data_alignment(cpu, op.base, op.address, address, op.bytes, op.load)) return invalid;
+            if (auto invalid = data_alignment(cpu, op.base, op.address, address, memory_alignment(op.bytes), op.load)) return invalid;
             const auto second_address = address + op.bytes;
             std::array<std::uint8_t, 8> first_buffer{}, second_buffer{};
             const auto first = std::span(first_buffer).first(op.bytes);
@@ -388,14 +391,23 @@ std::optional<Fault> apply(Machine& machine, const Instruction& instruction, uns
             }
         } else if constexpr (std::is_same_v<T, VectorTransfer>) {
             const auto [address, updated] = resolve_address(cpu, op.base, op.offset, op.address);
-            auto& vector = cpu.vectors[op.vector];
-            if (auto invalid = data_alignment(cpu, op.base, op.address, address, op.bytes, op.load)) return invalid;
+            if (auto invalid = data_alignment(cpu, op.base, op.address, address, memory_alignment(op.bytes), op.load)) return invalid;
+            const auto second = address + op.bytes;
             if (op.load) {
-                std::array<std::uint8_t, 16> value{};
+                std::array<std::uint8_t, 16> value{}, next_value{};
                 if (!machine.memory.read(address, std::span(value).first(op.bytes))) return Fault{Cause::load_access, address};
-                vector = value;
-            } else if (!machine.memory.write(address, std::span(vector).first(op.bytes))) {
-                return Fault{Cause::store_access, address};
+                if (op.second && !machine.memory.read(second, std::span(next_value).first(op.bytes))) {
+                    return Fault{Cause::load_access, second};
+                }
+                cpu.vectors[op.vector] = value;
+                if (op.second) cpu.vectors[*op.second] = next_value;
+            } else {
+                if (!machine.memory.write(address, std::span(cpu.vectors[op.vector]).first(op.bytes))) {
+                    return Fault{Cause::store_access, address};
+                }
+                if (op.second && !machine.memory.write(second, std::span(cpu.vectors[*op.second]).first(op.bytes))) {
+                    return Fault{Cause::store_access, second};
+                }
             }
             if (op.address.update != AddressUpdate::none) cpu.set_reg(op.base.index, updated);
         } else if constexpr (std::is_same_v<T, VectorMove>) {
@@ -413,6 +425,10 @@ std::optional<Fault> apply(Machine& machine, const Instruction& instruction, uns
                 value[i] = cpu.vectors[op.left][i] | cpu.vectors[op.right][i];
             }
             cpu.vectors[op.destination] = value;
+        } else if constexpr (std::is_same_v<T, VectorDuplicateByte>) {
+            std::array<std::uint8_t, 16> value{};
+            std::fill_n(value.begin(), op.bytes, static_cast<std::uint8_t>(cpu.reg(op.source.index)));
+            cpu.vectors[op.vector] = value;
         } else if constexpr (std::is_same_v<T, ScalarMove>) {
             std::array<std::uint8_t, 16> value{};
             std::ranges::copy(std::span(cpu.vectors[op.source]).first(op.bytes), value.begin());

@@ -68,15 +68,18 @@ width restrictions and reserved subencodings are checked during decoding.
 | Conditional selection and flags | CSEL, CSINC, CSINV, CSNEG, CCMP and CCMN with a register or immediate |
 | Control | B, BL, B.cond, BR, BLR, RET, CBZ/CBNZ, TBZ/TBNZ |
 | Addresses and memory | ADR, ADRP, integer LDR/STR with unsigned, unscaled, register, pre- or post-index addressing, supported signed loads, integer literal loads, and W/X LDP/STP. Excludes writeback aliases with constrained results. |
-| ABI register transfers | D/Q LDR and STR with unsigned, unscaled, indexed or writeback addressing |
-| Floating-point and SIMD subset | S/D scalar FMOV, W/S and X/D bit moves, X moves to and from the upper D lane, and vector ORR 8B/16B. S/D FCMP and FCMPE accept a register or zero. MRS FPCR reads the default profile, and MRS/MSR FPSR expose cumulative status. |
+| ABI register transfers | D/Q LDR and STR with unsigned, unscaled, indexed or writeback addressing, and D/Q LDP and STP with offset or writeback |
+| Floating-point and SIMD subset | S/D scalar FMOV, W/S and X/D bit moves, X moves to and from the upper D lane, vector ORR 8B/16B, byte DUP 8B/16B and D-lane UMOV. S/D FCMP and FCMPE accept a register or zero. MRS FPCR reads the default profile, and MRS/MSR FPSR expose cumulative status. |
 | Exclusives | W/X LDXR, LDAXR, STXR and STLXR. Constrained status/data and status/base aliases are rejected. |
 | Environment | NOP, BRK, SVC #0, MRS/MSR of TPIDR_EL0, CLREX and DMB ISH. BTI, PACIASP and AUTIASP use their architectural hint behavior with guarded pages and pointer authentication absent. |
 
 A64 W writes zero-extend, and flag-setting operations update NZCV even when Rd
-discards the result. A64 division by zero yields zero. Xenarch's memory policy
-requires natural alignment plus 16-byte SP alignment for SP-based memory
-operations. Baseline A64 pairs perform two element accesses. LDP updates
+discards the result. A64 division by zero yields zero. The freestanding
+profile requires natural data alignment. AArch64 processes permit unaligned
+ordinary transfers through checked memory. SP-based accesses still require
+16-byte SP alignment, and exclusives retain natural alignment. DCZID_EL0
+reports DC ZVA prohibited, so stock musl uses ordinary stores.
+Baseline A64 pairs perform two element accesses. LDP updates
 its destination registers only after both reads complete. STP can leave its
 first store visible if the second faults. Both defer base writeback until
 the transfers complete. Xenarch models ordinary single-threaded RAM and

@@ -37,6 +37,11 @@ def pair(rt, rt2, rn, offset=0, *, mode=2, wide=True, load=True):
             (offset // (8 if wide else 4) & 127) << 15 | rt2 << 10 | rn << 5 | rt)
 
 
+def vector_pair(rt, rt2, rn, offset=0, *, mode=2, quad=True, load=True):
+    return (0x2c000000 | (2 if quad else 1) << 30 | mode << 23 | load << 22 |
+            (offset // (16 if quad else 8) & 127) << 15 | rt2 << 10 | rn << 5 | rt)
+
+
 def branch(offset, condition=None):
     if condition is None:
         return 0x14000000 | ((offset // 4) & 0x3FFFFFF)
@@ -161,6 +166,18 @@ def native_cases():
         mov(4, 0x1234), 0xd51bd044, 0xd53bd045, 0xd53bd05f, 0xd51bd05f, 0xd53bd046, *end(0),
     ]), bytes(MEMORY_SIZE))
     yield floating_point_case()
+    yield Case("simd-memory", tuple(setup() + [
+        mov(4, 0x7fa7),
+        0x4e010c80, 0x0e010c81,             # DUP V0.16B,V1.8B from W4
+        0x4e083c05, 0x4e183c26,             # UMOV low V0.D, upper V1.D
+        add(9, 28, 64),
+        vector_pair(0, 1, 9, -32, mode=3, load=False),
+        vector_pair(2, 3, 9, 32, mode=1),
+        vector_pair(3, 2, 9, quad=False, load=False),
+        vector_pair(4, 5, 9, quad=False),
+        vector_pair(4, 5, 9, 32, load=False),
+        *end(0),
+    ]), bytes(MEMORY_SIZE))
     yield Case("stdio-abi", tuple(setup() + [
         0x3dc0039f,  # LDR Q31,[X28]
         0x3d80079f,  # STR Q31,[X28,#16]
@@ -257,6 +274,11 @@ def faults():
     # Faults at the next virtual page are visible in both ELF loaders. The
     # first successful iteration compiles a pair for the previous address.
     page = bytes(4096)
+    yield Case("simd-pair-store-gap", tuple(prefix + [
+        mov(4, 0xa7), 0x4e010c80, add(9, 28, 1), add(9, 9, 4095),
+        vector_pair(0, 0, 9, -16, mode=3, load=False),
+    ]), page, fault="store-access-fault", fault_address=DATA + 4096,
+        partial_store=(4080, b"\xa7" * 16))
     for load in (False, True):
         suffix = "load" if load else "store"
         cause = suffix + "-access-fault"

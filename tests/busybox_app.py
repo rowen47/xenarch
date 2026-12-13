@@ -19,10 +19,10 @@ UAPI = {
     "riscv64": ("rv-uapi.deb", "d21675d3b0b8865733f03eb50408d776d8d8da4ec71409ac7238ffeaf08b56bc"),
     "aarch64": ("arm-uapi.deb", "6a5a00b8ba8de66862e05493def87a5cbbb23b949601e45a5e3cbde56505cb6b"),
 }
-APPLETS = ("ECHO", "CAT", "CKSUM")
+APPLETS = ("ECHO", "CAT", "CKSUM", "WC")
 
 
-def build_busybox(target, source, work, runtime, packages, stock_arm):
+def build_busybox(target, source, work, runtime, packages):
     work.mkdir(parents=True, exist_ok=True)
     tools = ROOT / "build-tools"
     prefix = target.arch + "-linux-gnu"
@@ -69,13 +69,7 @@ def build_busybox(target, source, work, runtime, packages, stock_arm):
                f"-B{binutils}/{prefix}/bin/", f"-B{lib}/", f"-L{lib}",
                "-isystem", str(headers / f"usr/{prefix}/include"), f"-specs={specs}"]
     wrapper = work / "cc"
-    script = "#!/bin/sh\n"
-    if not rv and not stock_arm:
-        # The unmodified generic musl routines were also linked by runtime-app.
-        memory = shlex.join([str(runtime / f"runtime-{name}.o") for name in ("memcpy", "memset")])
-        script += (f'for arg do\n  if [ "$arg" = busybox_unstripped ]; then\n'
-                   f'    set -- "$@" {memory}\n    break\n  fi\ndone\n')
-    wrapper.write_text(script + shlex.join(command) + ' "$@"\n')
+    wrapper.write_text("#!/bin/sh\nexec " + shlex.join(command) + ' "$@"\n')
     wrapper.chmod(0o700)
 
     make = ["make", "-C", source, f"O={work}"]
@@ -100,7 +94,7 @@ def verify_guard(executable, qemu, target, runtime):
     musl = runtime.parent / "musl-1.2.5"
     build = build_runtime(runtime, musl, target.arch, tools / target.compiler / "usr",
                           tools / target.binutils / "usr", target.flags)
-    image = build("heap-guard", [ROOT / "tests/c_guest/heap-guard.c"], runtime / "libgcc.a")
+    image = build("heap-guard", [ROOT / "tests/c_guest/heap-guard.c"], runtime / "libgcc.a", scalar_memory=False)
     status, output, _ = outcome([qemu, "-cpu", target.cpu, image], runtime)
     assert (status, output) == (-signal.SIGSEGV, b"guard installed\n"), (status, output)
     for backend in BACKENDS:
@@ -123,10 +117,10 @@ def main(args):
             continue
         runtime = args.runtime / target.arch
         work = args.directory / (target.arch + ("-stock" if args.stock_arm else ""))
-        app = build_busybox(target, source, work, runtime, args.packages, args.stock_arm)
+        app = build_busybox(target, source, work, runtime, args.packages)
         staging = inputs(work)
         for arguments in (("echo", "xenarch"), ("cat", "payload.bin", "other.txt"),
-                          ("cksum", "payload.bin", "other.txt")):
+                          ("cksum", "payload.bin", "other.txt"), ("wc", "-lwc", "lines.txt", "other.txt")):
             expected = outcome([qemu, "-cpu", target.cpu, app.name, *arguments], work)
             assert expected[0] == 0, (arguments, expected)
             for backend in BACKENDS:
@@ -142,5 +136,5 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     for field in ("executable", "rv_qemu", "arm_qemu", "runtime", "packages", "directory"):
         parser.add_argument(field, type=lambda value: Path(value).resolve())
-    parser.add_argument("--stock-arm", action="store_true", help="reproduce the stock AArch64 SIMD blocker")
+    parser.add_argument("--stock-arm", action="store_true", help="verify only the AArch64 stock build")
     main(parser.parse_args())
