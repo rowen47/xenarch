@@ -280,10 +280,15 @@ void faults_and_limits() {
     result = run_selected(loop, {.instruction_limit = 17});
     check(result.stop == Stop::instruction_limit && result.retired == 17 &&
           loop.cpu.reg(3) == 9 && loop.cpu.pc == base + 4);
+#if defined(__linux__) && defined(__x86_64__)
+    // The loop's two-instruction cached prefix must yield to a one-step budget.
+    if (backend == Backend::native) check(result.native_retired == 16);
+#endif
 
     auto tracing = program({0x13, 0});
     std::ostringstream trace;
     result = run_selected(tracing, {.trace = &trace});
+    check(result.native_retired == 0);
     check(trace.str() == "0 pc=0x10000 word=0x00000013 next=0x10004\n"
                          "1 pc=0x10004 word=0x00000000 fault=illegal-instruction value=0x0\n");
 }
@@ -395,6 +400,7 @@ void properties() {
 
 int main(int argc, char** argv) {
     if (argc == 2 && std::string_view(argv[1]) == "blocks") backend = Backend::blocks;
+    else if (argc == 2 && std::string_view(argv[1]) == "native") backend = Backend::native;
     else if (argc != 1) return 2;
     arithmetic();
     multiplication_division();
@@ -403,5 +409,6 @@ int main(int argc, char** argv) {
     faults_and_limits();
     executable_validation();
     properties();
-    std::cout << (backend == Backend::blocks ? "Blocks: " : "Interpreter: ") << checks << " assertions passed, including 50,000 decoder and 5,000 ELF mutation inputs\n";
+    constexpr std::array names{"Interpreter: ", "Blocks: ", "Native: "};
+    std::cout << names[static_cast<std::size_t>(backend)] << checks << " assertions passed, including 50,000 decoder and 5,000 ELF mutation inputs\n";
 }

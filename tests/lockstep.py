@@ -159,14 +159,15 @@ def safe_boundary(word, state, fault):
     return False
 
 
-def compare(case, fixture, probe, qemu, directory):
+def compare(case, fixture, probe, qemu, directory, backend):
     words = case.words()
     fixture.write_bytes(elf(words, case.data()))
     fixture.chmod(0o700)
-    run = subprocess.run([probe, fixture, str(DATA), str(MEMORY_SIZE), str(STEPS)],
+    run = subprocess.run([probe, fixture, str(DATA), str(MEMORY_SIZE), str(STEPS), backend],
                          capture_output=True, check=True, timeout=8)
     states = [json.loads(line) for line in run.stdout.splitlines()]
-    totals = {"steps": 0, "exits": 0, "faults": 0, "policy": 0, "syscalls": 0, "memory_changes": 0}
+    totals = {"steps": 0, "exits": 0, "faults": 0, "policy": 0, "syscalls": 0, "memory_changes": 0,
+              "native_steps": 0}
     captured = {1: bytearray(), 2: bytearray()}
     with reference(qemu, fixture, directory) as (rsp, process):
         old = rsp.state(DATA, MEMORY_SIZE)
@@ -211,6 +212,8 @@ def compare(case, fixture, probe, qemu, directory):
                     differences["exit"] = [actual["exit"], actual["retired"], stop]
                 if done:
                     stdout, stderr = process.communicate(timeout=3)
+                    if process.returncode != actual["exit"]:
+                        differences["process-status"] = [actual["exit"], process.returncode]
                     if (stdout, stderr) != (captured[1], captured[2]):
                         differences["syscall-output"] = [
                             [value.hex() for value in captured.values()], [stdout.hex(), stderr.hex()]
@@ -237,6 +240,7 @@ def compare(case, fixture, probe, qemu, directory):
                 if done or stop["code"] != 5 or actual["retired"] != 1:
                     differences["retirement"] = [actual["retired"], stop]
                 totals["steps"] += 1
+                totals["native_steps"] += actual["native_retired"]
                 totals["memory_changes"] += actual["memory"] != before["memory"]
             if expected is not None:
                 differences.update(fields(actual, expected))
@@ -249,11 +253,16 @@ def compare(case, fixture, probe, qemu, directory):
     return {"pc": states[-1]["pc"], "step": STEPS, "differences": {"fixture-did-not-stop": []}}, totals
 
 
+def mismatch_signature(mismatch):
+    differences = mismatch["differences"]
+    return mismatch["pc"], set(differences), set(differences.get("registers", {}))
+
+
 def minimize(case, mismatch, verify, max_trials=32):
     """Delta-debug by replacing words with NOPs, preserving branch displacements."""
     active = [i for i, word in enumerate(case.body) if word != NOP]
     width, trials = 2, 0
-    signature = mismatch["pc"], set(mismatch["differences"])
+    signature = mismatch_signature(mismatch)
     # Preserve fixed JALR and fault setup to keep all reruns inside the controlled corpus.
     if case.terminal or case.policy or case.name == "control":
         return case, mismatch, trials
@@ -267,7 +276,7 @@ def minimize(case, mismatch, verify, max_trials=32):
             candidate = replace(case, body=tuple(words))
             result, _ = verify(candidate)
             trials += 1
-            if result and (result["pc"], set(result["differences"])) == signature:
+            if result and mismatch_signature(result) == signature:
                 case, mismatch = candidate, result
                 del active[start:start + chunk]
                 width = max(2, width - 1)
@@ -289,6 +298,7 @@ def main():
     args.add_argument("--seeds", type=int, default=12, help="number of consecutive generated seeds")
     args.add_argument("--seed", type=lambda value: int(value, 0), default=0x58454e01)
     args.add_argument("--case", help="only run the named fixture")
+    args.add_argument("--backend", choices=("interpreter", "native"), default="interpreter")
     args.add_argument("--rv64i-only", action="store_true", help="exclude the RV64M fixtures")
     options = args.parse_args()
     probe, qemu, directory = (path.resolve() for path in (options.probe, options.qemu, options.directory))
@@ -304,26 +314,29 @@ def main():
     summary = {}
     for case in selected:
         fixture = directory / f"{case.name}.elf"
-        verify = lambda candidate: compare(candidate, fixture, probe, qemu, directory)
+        verify = lambda candidate: compare(candidate, fixture, probe, qemu, directory, options.backend)
         mismatch, summary[case.name] = verify(case)
         if mismatch:
             minimized, reduced, trials = minimize(case, mismatch, verify)
             fixture.write_bytes(elf(minimized.words(), minimized.data()))
             report = {
-                "schema": 1, "case": case.name, "seed": case.seed,
+                "schema": 1, "case": case.name, "seed": case.seed, "backend": options.backend,
                 "reference": {"version": REFERENCE_VERSION, "sha256": REFERENCE_SHA256, "cpu": CPU},
                 "mismatch": mismatch, "minimized_mismatch": reduced, "minimization_trials": trials,
                 "fixture": fixture.name, "original_words": case.words(), "minimized_words": minimized.words(),
                 "initial_data": case.data().hex(),
             }
-            path = directory / "mismatch.json"
+            path = directory / f"mismatch-{options.backend}-{case.name}.json"
             path.write_text(json.dumps(report, indent=2) + "\n")
             raise SystemExit(f"lockstep mismatch in {case.name} at 0x{mismatch['pc']:x}: {path}")
     report = {
         "schema": 1, "reference": {"version": REFERENCE_VERSION, "sha256": REFERENCE_SHA256, "cpu": CPU},
-        "cases": summary,
+        "backend": options.backend, "cases": summary,
     }
-    (directory / "verified.json").write_text(json.dumps(report, indent=2) + "\n")
+    if options.backend == "native" and not any(case["native_steps"] for case in summary.values()):
+        raise RuntimeError("no guest instructions executed as generated host machine code")
+    suffix = "-native" if options.backend == "native" else ""
+    (directory / f"verified{suffix}.json").write_text(json.dumps(report, indent=2) + "\n")
     print(f"{len(summary)} fixtures: " + ", ".join(
         f"{sum(case[key] for case in summary.values())} {key.replace('_', ' ')}"
         for key in next(iter(summary.values()))

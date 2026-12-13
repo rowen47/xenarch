@@ -23,6 +23,7 @@ $(BUILD)/%.o: %.cpp
 test: $(BUILD)/xenarch $(BUILD)/core-tests
 	$(BUILD)/core-tests
 	$(BUILD)/core-tests blocks
+	$(BUILD)/core-tests native
 	$(PYTHON) tests/integration.py $(BUILD)/xenarch $(BUILD)/fixtures
 
 sanitize:
@@ -32,7 +33,7 @@ sanitize:
 
 .PHONY: benchmark
 benchmark: $(BUILD)/xenarch $(BUILD)/fixtures/benchmark.elf
-	$(PYTHON) tools/benchmark.py $(BUILD)/xenarch $(BUILD)/fixtures/benchmark.elf
+	PYTHONPATH=tests $(PYTHON) tools/benchmark.py $(BUILD)/xenarch $(BUILD)/fixtures/benchmark.elf
 
 $(BUILD)/fixtures/benchmark.elf: tests/fixtures.py
 	mkdir -p $(@D)

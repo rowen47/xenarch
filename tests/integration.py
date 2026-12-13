@@ -172,11 +172,20 @@ def run_suite(executable, output_dir):
             name, result.returncode, result.stderr, result.stdout[:80])
         assert (result.stderr == stderr if exact_stderr else stderr in result.stderr), (
             name, result.stderr)
-        blocks = subprocess.run([executable, "--backend", "blocks", *options, fixture],
-                                capture_output=True, timeout=10)
-        assert (blocks.returncode, blocks.stdout, blocks.stderr) == (
-            result.returncode, result.stdout, result.stderr), (name, blocks.stderr)
-        cases += 2
+        for backend in ("blocks", "native"):
+            alternate = subprocess.run([executable, "--backend", backend, *options, fixture],
+                                       capture_output=True, timeout=10)
+            stderr_output = alternate.stderr
+            if backend == "native" and "--stats" in options:
+                lines = stderr_output.splitlines(keepends=True)
+                counts = [line for line in lines if line.startswith(b"native-retired=")]
+                assert len(counts) == 1
+                if "--trace" in options:
+                    assert counts[0] == b"native-retired=0\n"
+                stderr_output = b"".join(line for line in lines if line not in counts)
+            assert (alternate.returncode, alternate.stdout, stderr_output) == (
+                result.returncode, result.stdout, result.stderr), (name, backend, alternate.stderr)
+        cases += 3
         if differential and qemu:
             fixture.chmod(fixture.stat().st_mode | 0o100)  # qemu-user requires execute permission.
             reference = subprocess.run([qemu, fixture], capture_output=True, timeout=10)

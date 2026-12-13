@@ -9,6 +9,8 @@
 
 namespace xenarch {
 
+namespace detail { struct NativeCode; }
+
 class Cpu {
 public:
     static constexpr std::uint8_t register_count = 32;
@@ -22,6 +24,7 @@ public:
     bool operator==(const Cpu&) const = default;
 
 private:
+    friend struct detail::NativeCode;
     std::array<std::uint64_t, register_count> registers_{};
 };
 
@@ -44,9 +47,10 @@ struct RunResult {
     std::optional<Fault> fault;
     std::uint8_t exit_status{};
     std::vector<Output> output;
+    std::uint64_t native_retired{}; ///< Instructions executed as generated host code.
 };
 
-enum class Backend { interpreter, blocks };
+enum class Backend { interpreter, blocks, native };
 
 inline constexpr std::size_t default_output_limit = 64U * 1024U;
 

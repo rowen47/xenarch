@@ -1,5 +1,6 @@
-#include "execution.hpp"
+#include "native.hpp"
 
+#include <algorithm>
 #include <array>
 #include <vector>
 
@@ -13,6 +14,7 @@ struct Block {
     std::uint64_t start{};
     std::array<FetchResult, block_length> instructions{};
     std::size_t size{};
+    NativeCode native;
 };
 
 bool ends_block(const FetchResult& entry) {
@@ -26,15 +28,20 @@ bool ends_block(const FetchResult& entry) {
 
 /// Translation can discover later faults early. Only the executor publishes a
 /// fault, after prior instructions have retired and if the budget permits it.
-void translate(Block& block, const Machine& machine) {
+void translate(Block& block, const Machine& machine, std::size_t native_limit) {
     block.start = machine.cpu.pc;
     block.size = 0;
+    block.native = {};
     auto pc = block.start;
     for (auto& entry : block.instructions) {
         entry = fetch_instruction(machine, pc);
         ++block.size;
         if (ends_block(entry)) break;
         pc += rv64_instruction_bytes;
+    }
+    if (native_limit != 0) {
+        const auto prefix = std::span(block.instructions).first(std::min(block.size, native_limit));
+        block.native = compile_native(prefix, block.start);
     }
 }
 
@@ -44,13 +51,22 @@ RunResult run_blocks(Machine& machine, const RunOptions& options) {
     RunResult result;
     if (options.instruction_limit == 0) return result;
     std::size_t output_used{};
+    const auto native_limit = options.backend == Backend::native && !options.trace
+        ? static_cast<std::size_t>(std::min<std::uint64_t>(block_length, options.instruction_limit)) : 0;
     // Execution owns this cache. Guest stores cannot write executable regions.
     std::vector<Block> cache(cache_entries);
     while (result.retired < options.instruction_limit) {
         const auto key = machine.cpu.pc;
         auto& block = cache[(key / rv64_instruction_bytes) % cache.size()];
-        if (block.size == 0 || block.start != key) translate(block, machine);
-        for (std::size_t i = 0; i < block.size && result.retired < options.instruction_limit; ++i) {
+        if (block.size == 0 || block.start != key) translate(block, machine, native_limit);
+        std::size_t i{};
+        if (block.native.instructions != 0 && block.native.instructions <= options.instruction_limit - result.retired) {
+            block.native.execute(machine.cpu);
+            i = block.native.instructions;
+            result.retired += i;
+            result.native_retired += i;
+        }
+        for (; i < block.size && result.retired < options.instruction_limit; ++i) {
             if (!execute(machine, block.instructions[i], options, output_used, result)) return result;
         }
     }

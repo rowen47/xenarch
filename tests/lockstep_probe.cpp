@@ -37,7 +37,11 @@ std::uint64_t number(std::string_view input) {
 }
 
 int probe(int argc, char** argv) {
-    if (argc != 5) throw std::runtime_error("usage: lockstep-probe ELF address size steps");
+    if (argc != 6) throw std::runtime_error("usage: lockstep-probe ELF address size steps backend");
+    const std::string_view mode(argv[5]);
+    xenarch::Backend backend{};
+    if (mode == "native") backend = xenarch::Backend::native;
+    else if (mode != "interpreter") throw std::runtime_error("unknown probe backend");
     const auto address = number(argv[2]);
     const auto size = number(argv[3]);
     const auto steps = number(argv[4]);
@@ -56,10 +60,11 @@ int probe(int argc, char** argv) {
     std::cout << "}\n";
 
     for (std::uint64_t i = 0; i < steps; ++i) {
-        const auto result = xenarch::run(machine, {.instruction_limit = 1});
+        const auto result = xenarch::run(machine, {.instruction_limit = 1, .backend = backend});
         std::cout << '{';
         state(machine, address, size);
-        std::cout << ",\"retired\":" << result.retired << ",\"fault\":";
+        std::cout << ",\"retired\":" << result.retired
+                  << ",\"native_retired\":" << result.native_retired << ",\"fault\":";
         if (result.fault) {
             std::cout << "{\"cause\":\"" << xenarch::name(result.fault->cause)
                       << "\",\"value\":" << result.fault->value << '}';

@@ -92,3 +92,36 @@ def benchmark():
     words = [lui(5, count + 2048), addi(5, 5, count % 4096),
              addi(5, 5, -1), branch(1, 5, 0, -4)] + terminate(0)
     return elf(words)
+
+
+def benchmark_alu():
+    count = 2_000_000
+    words = [lui(5, count + 2048), addi(5, 5, count % 4096)]
+    words += [
+        addi(6, 6, 7),
+        immediate(0x13, 7, 1, 6, 3),
+        register(0x33, 8, 4, 7, 6),
+        register(0x3b, 9, 0, 8, 7),
+        addi(5, 5, -1),
+        branch(1, 5, 0, -20),
+        addi(10, 9, 0),
+        addi(17, 0, 93),
+        ECALL,
+    ]
+    total = count * 7
+    status = ((total << 3) + ((total << 3) ^ total)) & 255
+    return elf(words), count * 6 + 5, status, b""
+
+
+def benchmark_memory():
+    count = 2_000_000
+    words = [lui(5, count + 2048), addi(5, 5, count % 4096), lui(6, DATA)]
+    words += [
+        addi(5, 5, -1),
+        immediate(0x03, 7, 3, 6, 0),
+        addi(7, 7, 7),
+        store(3, 7, 6, 0),
+        branch(1, 5, 0, -16),
+        lui(11, DATA),
+    ] + write(1, 8) + terminate(0)
+    return elf(words, bss=8), count * 5 + 11, 0, struct.pack("<Q", count * 7)

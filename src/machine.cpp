@@ -241,7 +241,7 @@ bool execute(Machine& machine, const FetchResult& instruction,
 }
 
 RunResult run(Machine& machine, const RunOptions& options) {
-    if (options.backend == Backend::blocks) return detail::run_blocks(machine, options);
+    if (options.backend != Backend::interpreter) return detail::run_blocks(machine, options);
     RunResult result;
     std::size_t output_used{};
     while (result.retired < options.instruction_limit) {

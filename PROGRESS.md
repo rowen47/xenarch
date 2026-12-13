@@ -36,3 +36,10 @@
 - Added all thirteen RV64M instructions to the existing semantic IR and shared executor. High multiplication uses unsigned limb products and explicit sign corrections. Division guards zero and signed overflow before applying host arithmetic.
 - The expanded 32-seed lockstep passed 76 fixtures, with 17,205 successful steps, 66 exits, seven faults, three policy cases, 136 syscall boundaries and 836 memory-changing steps.
 - Both backends passed 39,742 core assertions, 48 CLI runs, all 312 independent M vectors per backend, and the original 448 I vectors per backend. ASan and UBSan passed with leak detection disabled. Native translation remains outstanding at this checkpoint.
+
+## 6. Native x86-64 foundation
+
+- Added an opt-in x86-64 code emitter for nonfaulting register operations and aligned direct control flow. Blocks own write-then-execute mappings. The shared checked interpreter handles other operations and precise trace or budget fallback.
+- Matched the 76-fixture QEMU corpus with 2,769 actual native-generated instruction steps. The three-backend suite passed 72 CLI runs and the core and sanitizer checks passed.
+- Verified native throughput of 415.03, 944.75, and 79.36 million guest instructions/s on the counting, integer-mix, and checked load/store workloads. The corresponding portable block rates were 118.20, 114.20, and 74.68 million/s.
+- The checkout with local tools, fixtures and build outputs occupies about 55 MiB. Architectural certification coverage, native guest memory operations and production isolation remain unresolved.

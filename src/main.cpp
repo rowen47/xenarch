@@ -15,7 +15,7 @@ bool number(std::string_view text, std::uint64_t& value) {
 }
 
 void usage(std::ostream& output) {
-    output << "Usage: xenarch [--backend interpreter|blocks] [--trace] [--stats] [--max-instructions N] "
+    output << "Usage: xenarch [--backend interpreter|blocks|native] [--trace] [--stats] [--max-instructions N] "
               "[--max-output N] ELF\n";
 }
 
@@ -42,6 +42,7 @@ int main_run(int argc, char** argv) {
             const std::string_view backend(argv[index]);
             if (backend == "blocks") options.backend = xenarch::Backend::blocks;
             else if (backend == "interpreter") options.backend = xenarch::Backend::interpreter;
+            else if (backend == "native") options.backend = xenarch::Backend::native;
             else {
                 usage(std::cerr);
                 return 125;
@@ -104,7 +105,12 @@ int main_run(int argc, char** argv) {
             return 125;
         }
     }
-    if (stats) std::cerr << "retired=" << result.retired << '\n';
+    if (stats) {
+        std::cerr << "retired=" << result.retired << '\n';
+        if (options.backend == xenarch::Backend::native) {
+            std::cerr << "native-retired=" << result.native_retired << '\n';
+        }
+    }
     switch (result.stop) {
     case xenarch::Stop::exited: return result.exit_status;
     case xenarch::Stop::fault:
