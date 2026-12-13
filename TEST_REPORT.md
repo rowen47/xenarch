@@ -183,3 +183,12 @@ translated heap access. Optimized and ASan/UBSan runs passed. A deliberate
 stock AArch64 build stopped at the first SIMD instruction in musl memset.
 The AArch64 lockstep suite compared 44 cases, 1,651 retirements and
 151 multi-instruction exits, including baseline BTI and PAuth hint behavior.
+
+## Two-way native process cache
+
+Optimized and ASan/UBSan suites passed, including the collision and heap
+permission regression, static TLS, both application matrices, and the
+independent reservation and guard-fault probes. Local leak detection was
+disabled. Pinned QEMU passed 44 AArch64 cases, 76 RV64 instruction cases
+on both the interpreter and native backends, and 41 RV64 native block runs.
+The 72 CLI runs, 95 adapted signatures and both compiled workloads passed.

@@ -189,3 +189,32 @@ distinct AArch64 PCs. Replacing existing cache entries accounted for
 hot code, despite 73.0% and 59.4% native instruction coverage. The
 freestanding graph medians in the same run were 35.42 ms (RV64) and
 34.22 ms (AArch64), compared with 34.44 and 33.86 ms at `62022b0`.
+
+## Two-way native process cache
+
+Native Linux processes start with the compact table and promote after 128
+replacements. The larger table has 1,024 sets with two entries each. A
+separate compact dispatch path keeps the layout check off the freestanding
+hot loop. The mapping-generation check clears both layouts before the next
+block. Separate instrumentation counted 1,813 translations for RV64 and
+1,828 for AArch64 on the same sort. Guard misses on AArch64 increased from
+55,065 to 74,046. The longer-lived translations still reroute mismatching
+memory windows through checked execution.
+
+| Guest | Interpreter | Blocks | Native at `11cc66e` | Native | Pinned QEMU |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| RV64 | 244.04 ms | 145.84 ms | 1,365.75 ms | 41.80 ms | 9.54 ms |
+| AArch64 | 205.91 ms | 122.02 ms | 1,265.03 ms | 46.74 ms | 10.88 ms |
+
+Five interleaved samples on the same pinned CPU gave native ranges of
+41.43–43.03 ms on RV64 and 46.33–46.89 ms on AArch64. Guest retirement was
+unchanged. The freestanding graph measured 35.91 versus 34.50 ms on RV64
+and 34.09 versus 34.01 ms on AArch64 against `62022b0`. The RV64 graph
+still improved on the v0.1 tag's 44.82 ms in the same run. Combined kernel
+medians were 4.97 versus 4.86 ms on RV64 and 6.69 versus 6.44 ms on
+AArch64. These are end-to-end wall times.
+
+Reproduce with `PYTHONPATH=tests taskset -c 8 python3 tools/benchmark_sbase.py
+build/xenarch build-tools/qemu/usr/bin/qemu-riscv64 build-tools/qemu-arm/usr/bin/qemu-aarch64
+build/runtime-app PATH_TO_PREVIOUS_XENARCH` after `make runtime-app`.
+Raw samples are stored in `build/runtime-app/sort-performance.json`.

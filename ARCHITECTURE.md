@@ -32,7 +32,7 @@ flowchart LR
 
 ## Translation and precise state
 
-The step backend fetches and lowers one instruction per retirement attempt. The block backend caches up to 256 entries, each containing up to 16 contiguous lowered instructions. A branch, jump, environment effect or fetch/decode fault ends a block. A discovered fault is stored as a deferred result and becomes observable only if execution reaches it with budget remaining. Each executed IR operation goes through the same checked semantic executor and trace path. Block cache storage is scoped to one call to `run`. Fixed executable permissions prevent guest modification of code. Mapping syscalls end the block and changes to data regions invalidate the complete cache before the next block can run.
+The step backend fetches and lowers one instruction per retirement attempt. Each cached block contains up to 16 lowered instructions. The per-run cache starts with 256 direct-mapped entries. A native Linux process can promote to a two-way table with 2,048 entries after sustained collisions. A branch, jump, environment effect or fetch/decode fault ends a block. Deferred faults become observable only if execution reaches them with budget remaining. Fixed executable permissions prevent guest modification of code. Mapping syscalls end the block, and changes to data mappings invalidate the complete cache before the next block runs.
 
 The native backend lowers a prefix of each block. A leaf function returns
 successor PC and completed instruction count. It either completes the prefix or

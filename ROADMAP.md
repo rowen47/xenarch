@@ -6,6 +6,8 @@
 4. Bring up another pinned static application with its standard runtime and native diagnostics. Extend syscall and ISA support from measured blockers, with a reference test per new boundary.
 5. Evaluate deterministic replay, reverse execution and profiling on a published corpus. Assess process isolation separately before accepting arbitrary untrusted guests.
 
-The current static application checkpoint verifies musl startup and file
-copying through a virtual input namespace. The next application should
-exercise allocation and richer stdio through the same restrictions.
+The current static application profile runs unmodified integer utility paths
+through a virtual input namespace. The next milestone is to run the stock
+AArch64 musl memory routines, using independent tests for the needed SIMD
+operations and their memory fault boundaries. Numeric formatting remains a
+separate scalar floating-point and ABI objective.

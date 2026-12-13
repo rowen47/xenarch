@@ -121,8 +121,11 @@ def main(executable, rv_qemu, arm_qemu, archives, directory):
         commands = [[qemu, "-cpu", cpu, tls]]
         commands.extend([executable, "--backend", backend, "--linux", tls]
                         for backend in ("interpreter", "blocks", "native"))
+        env = {"LC_ALL": "C"}
+        if "ASAN_OPTIONS" in os.environ:
+            env["ASAN_OPTIONS"] = os.environ["ASAN_OPTIONS"]
         for command in commands:
-            result = subprocess.run(command, capture_output=True, timeout=10, env={"LC_ALL": "C"})
+            result = subprocess.run(command, capture_output=True, timeout=10, env=env)
             assert (result.returncode, result.stdout, result.stderr) == (0, b"static TLS ok\n", b""), result
         print(f"{arch}: static TLS startup matched QEMU")
 

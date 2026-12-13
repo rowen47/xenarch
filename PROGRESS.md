@@ -199,3 +199,16 @@
 - On a 256-line sbase sort the original native cache translated 276,055
   blocks on RV64 and 239,180 on AArch64 while visiting fewer than 850
   distinct block starts per guest. The next change targets that churn.
+
+## v0.2 two-way native process cache
+
+- The BusyBox checkpoint `11cc66e` passed hosted CI.
+- Native Linux processes promote to a two-way table after 128 replacements.
+  The freestanding path keeps the compact table. A regression exercises
+  promotion, then changes heap permissions and revisits the cached load.
+- Recovered final optimized, ASan/UBSan, and pinned QEMU runs. Both sbase
+  and BusyBox matrices passed, together with static TLS, reservation,
+  guard-fault, instruction-budget and compiled computation fixtures.
+- In five interleaved sort samples, native medians fell from 1,365.75 to
+  41.80 ms on RV64 and from 1,265.03 to 46.74 ms on AArch64. RV64
+  freestanding graph time was 4% higher than `62022b0` in the same run.

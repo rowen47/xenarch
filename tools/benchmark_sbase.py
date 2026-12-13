@@ -12,7 +12,7 @@ from qemu_gdb import AARCH64_SHA256, verify_reference
 from runtime_app import BACKENDS, TARGETS
 
 
-def main(executable, rv_qemu, arm_qemu, directory):
+def main(executable, rv_qemu, arm_qemu, directory, previous=None):
     verify_reference(rv_qemu)
     verify_reference(arm_qemu, AARCH64_SHA256)
     randomizer = random.Random(4102)
@@ -29,6 +29,8 @@ def main(executable, rv_qemu, arm_qemu, directory):
                    "--linux", "--file", input_file.name, input_file, work / "sort.elf", "-u", input_file.name]
             for name in BACKENDS
         }
+        if previous is not None:
+            commands["previous"] = [previous, *commands["native"][1:]]
         commands["qemu"] = [qemu, "-cpu", target.cpu, work / "sort.elf", "-u", input_file.name]
 
         def run(name):

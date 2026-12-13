@@ -634,6 +634,41 @@ void native_mapping_change() {
     }
 }
 
+void process_cache_mapping_change() {
+    constexpr unsigned alternate = 1024;
+    constexpr std::uint64_t data = base + 0x8000;
+    constexpr unsigned iterations = 160;
+    std::vector<std::uint8_t> text(alternate + 12);
+    put(text, 0, 4, imm(0x03, 3, 0, 3, 4)); // LD x3,0(x4)
+    put(text, 4, 4, imm(0x13, 0, 0xfff, 1, 1));
+    put(text, 8, 4, jump(0, alternate - 8));
+    put(text, alternate, 4, branch(1, 0U - alternate));
+    put(text, alternate + 4, 4, 0x73); // Protect the heap prefix.
+    put(text, alternate + 8, 4, jump(0, 0U - alternate - 8));
+
+    Machine machine;
+    machine.cpu.pc = base;
+    check(machine.memory.map(base, text.size(), x, text) && machine.memory.map(data, 8192, r | w));
+    auto& process = machine.process.emplace();
+    process.heap_base = data;
+    process.program_break = data + 8192;
+    machine.cpu.set_reg(1, iterations);
+    machine.cpu.set_reg(4, data);
+    machine.cpu.set_reg(10, data);
+    machine.cpu.set_reg(11, 4096);
+    machine.cpu.set_reg(13, 0x32);
+    machine.cpu.set_reg(14, ones);
+    machine.cpu.set_reg(17, 222);
+
+    // These blocks replace one another in the small cache until promotion.
+    const auto result = run_selected(machine, {.instruction_limit = iterations * 4 + 3});
+    fault_is(result, Cause::load_access, data);
+    check(result.retired == iterations * 4 + 2 && machine.cpu.pc == base);
+#if defined(__linux__) && defined(__x86_64__)
+    if (backend == Backend::native) check(result.native_memory_retired == iterations);
+#endif
+}
+
 void compressed_instructions() {
     Machine machine;
     machine.profile = GuestProfile::rv64imc;
@@ -780,6 +815,7 @@ int main(int argc, char** argv) {
     process_syscalls(GuestProfile::rv64im, 0x73);
     process_syscalls(GuestProfile::aarch64, 0xd4000001);
     native_mapping_change();
+    process_cache_mapping_change();
     reservation_boundaries();
     compressed_instructions();
     shared_cache_profiles();
