@@ -1,0 +1,60 @@
+#include "execution.hpp"
+
+#include <array>
+#include <vector>
+
+namespace xenarch::detail {
+namespace {
+
+constexpr std::size_t block_length = 16;
+constexpr std::size_t cache_entries = 256;
+
+struct Block {
+    std::uint64_t start{};
+    std::array<FetchResult, block_length> instructions{};
+    std::size_t size{};
+};
+
+bool ends_block(const FetchResult& entry) {
+    const auto* instruction = std::get_if<Instruction>(&entry);
+    if (!instruction) return true;
+    const auto& operation = instruction->operation;
+    return std::holds_alternative<ir::Branch>(operation) ||
+           std::holds_alternative<ir::Jump>(operation) ||
+           std::holds_alternative<ir::Effect>(operation);
+}
+
+/// Translation can discover later faults early. Only the executor publishes a
+/// fault, after prior instructions have retired and if the budget permits it.
+void translate(Block& block, const Machine& machine) {
+    block.start = machine.cpu.pc;
+    block.size = 0;
+    auto pc = block.start;
+    for (auto& entry : block.instructions) {
+        entry = fetch_instruction(machine, pc);
+        ++block.size;
+        if (ends_block(entry)) break;
+        pc += rv64_instruction_bytes;
+    }
+}
+
+}
+
+RunResult run_blocks(Machine& machine, const RunOptions& options) {
+    RunResult result;
+    if (options.instruction_limit == 0) return result;
+    std::size_t output_used{};
+    // Execution owns this cache. Guest stores cannot write executable regions.
+    std::vector<Block> cache(cache_entries);
+    while (result.retired < options.instruction_limit) {
+        const auto key = machine.cpu.pc;
+        auto& block = cache[(key / rv64_instruction_bytes) % cache.size()];
+        if (block.size == 0 || block.start != key) translate(block, machine);
+        for (std::size_t i = 0; i < block.size && result.retired < options.instruction_limit; ++i) {
+            if (!execute(machine, block.instructions[i], options, output_used, result)) return result;
+        }
+    }
+    return result;
+}
+
+}

@@ -2,7 +2,7 @@
 
 import struct
 
-TEXT = 0x10000
+TEXT = 0x11000
 DATA = 0x20000
 MASK = (1 << 64) - 1
 ECALL = 0x73
@@ -41,7 +41,11 @@ def elf(words, data=b"", bss=0):
     ident = b"\x7fELF" + bytes([2, 1, 1]) + bytes(9)
     header = struct.pack("<16sHHIQQQIHHHHHH", ident, 2, 243, 1, TEXT, 64, 0, 0,
                          64, 56, 2 if data or bss else 1, 0, 0, 0)
-    header += struct.pack("<IIQQQQQQ", 1, 5, text_offset, TEXT, TEXT, len(text), len(text), 4096)
+    # Include the ELF and program headers in the first mapping so reference
+    # Linux user-mode loaders can locate the in-memory program header table.
+    first_size = text_offset + len(text)
+    header += struct.pack("<IIQQQQQQ", 1, 5, 0, TEXT - text_offset, TEXT - text_offset,
+                          first_size, first_size, 4096)
     if data or bss:
         assert TEXT + len(text) <= DATA
         header += struct.pack("<IIQQQQQQ", 1, 6, data_offset, DATA, DATA,
@@ -83,6 +87,8 @@ def branch_and_bss():
 
 
 def benchmark():
-    words = [lui(5, 20_000_000), addi(5, 5, 20_000_000 % 4096),
+    count = 20_000_000
+    # ADDI sign-extends the low 12 bits, so round up the LUI part.
+    words = [lui(5, count + 2048), addi(5, 5, count % 4096),
              addi(5, 5, -1), branch(1, 5, 0, -4)] + terminate(0)
     return elf(words)

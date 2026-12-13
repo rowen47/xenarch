@@ -11,7 +11,7 @@ import subprocess
 import sys
 
 from fixtures import (
-    DATA, ECALL, MASK, TEXT, addi, benchmark, branch, branch_and_bss, elf, hello,
+    DATA, ECALL, MASK, TEXT, addi, branch, branch_and_bss, elf, hello,
     immediate, lui, register, store, terminate, write,
 )
 
@@ -131,11 +131,16 @@ def run_suite(executable, output_dir):
             name, result.returncode, result.stderr, result.stdout[:80])
         assert (result.stderr == stderr if exact_stderr else stderr in result.stderr), (
             name, result.stderr)
-        cases += 1
+        blocks = subprocess.run([executable, "--backend", "blocks", *options, fixture],
+                                capture_output=True, timeout=10)
+        assert (blocks.returncode, blocks.stdout, blocks.stderr) == (
+            result.returncode, result.stdout, result.stderr), (name, blocks.stderr)
+        cases += 2
         if differential and qemu:
+            fixture.chmod(fixture.stat().st_mode | 0o100)  # qemu-user requires execute permission.
             reference = subprocess.run([qemu, fixture], capture_output=True, timeout=10)
             assert (reference.returncode, reference.stdout, reference.stderr) == (
-                result.returncode, result.stdout, result.stderr), (name, reference.stderr)
+                result.returncode, result.stdout, result.stderr), (name, reference.returncode, reference.stdout[:80], reference.stderr)
             qemu_cases += 1
         return result
 
@@ -150,6 +155,16 @@ def run_suite(executable, output_dir):
          exact_stderr=False)
     case("six-limit", image, 124, b"hello from RV64I\n", b"instruction limit reached",
          options=("--max-instructions", "6"), exact_stderr=False)
+    invalid_after_nop = elf([addi(5, 0, 7), 0xFFFFFFFF])
+    case("budget-before-illegal", invalid_after_nop, 124, stderr=b"pc=0x11004",
+         options=("--max-instructions", "1"), exact_stderr=False)
+    case("illegal-after-nop", invalid_after_nop, 125, stderr=b"illegal-instruction pc=0x11004",
+         options=("--max-instructions", "2"), exact_stderr=False)
+    one_nop = elf([addi(5, 0, 7)])
+    case("budget-before-fetch-fault", one_nop, 124, stderr=b"pc=0x11004",
+         options=("--max-instructions", "1"), exact_stderr=False)
+    case("fetch-fault-after-nop", one_nop, 125, stderr=b"instruction-access-fault pc=0x11004",
+         exact_stderr=False)
     case("invalid-elf", image[:63], 125, stderr=b"ELF file size", exact_stderr=False)
     bss_words, bss_image = branch_and_bss()
     words += bss_words
@@ -167,12 +182,24 @@ def run_suite(executable, output_dir):
         ] + terminate(0) + terminate(1)
         case(name, elf(check, b"A"), 0, options=options)
     case("unknown-syscall", elf([addi(17, 0, 999), ECALL]), 125,
-         stderr=b"unsupported-syscall pc=0x10004", exact_stderr=False)
+         stderr=b"unsupported-syscall pc=0x11004", exact_stderr=False)
     for index, (code, binary, expected) in enumerate(arithmetic()):
         words += code
         case(f"arithmetic-{index}", binary, 0, expected, differential=True)
-    (output_dir / "benchmark.elf").write_bytes(benchmark())
-    print(f"{cases} CLI fixture runs passed, including 448 arithmetic oracle comparisons")
+    assembler = shutil.which("riscv64-linux-gnu-as")
+    linker = shutil.which("riscv64-linux-gnu-ld")
+    if assembler and linker:
+        obj = output_dir / "guest.o"
+        linked = output_dir / "guest-linked.elf"
+        source = Path(__file__).with_name("guest.S")
+        subprocess.run([assembler, "-march=rv64i", "-mabi=lp64", "-o", obj, source],
+                       check=True, timeout=10)
+        subprocess.run([linker, "-m", "elf64lriscv", "-static", "--no-relax", "-o", linked, obj],
+                       check=True, timeout=10)
+        case("assembled", linked.read_bytes(), 23, b"assembled RV64I\n", differential=True)
+    else:
+        print("SKIP GNU assembler/linker fixture (RV64 binutils unavailable)")
+    print(f"{cases} CLI fixture runs passed, including 448 arithmetic vectors per backend")
     llvm_oracle(words)
     if qemu:
         print(f"{qemu_cases} QEMU user-mode exit/output comparisons passed")

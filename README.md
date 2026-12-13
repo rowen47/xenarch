@@ -1,0 +1,28 @@
+# Xenarch
+
+Xenarch runs controlled, freestanding RV64I Linux-style ELF executables on an x86-64 Linux host. It includes a step interpreter and a portable translator that caches blocks of decoded operations. Both use the same checked memory and instruction semantics.
+
+## Build and run
+
+Use a C++20 compiler, GNU Make and Python 3. The verified toolchain was GCC 13.3 and Python 3.12 on Ubuntu 24.04.5. The engine links against the host C/C++ runtime. The build fetches no dependencies.
+
+```sh
+make -j4
+make test
+./build/xenarch --trace --stats ./build/fixtures/hello.elf
+./build/xenarch --backend blocks --max-instructions 10000 ./build/fixtures/branch-and-bss.elf
+```
+
+The hello fixture prints `hello from RV64I` and exits with status 42. Tracing and statistics go to stderr. The default backend is the interpreter. The CLI defaults to one million instructions and 64 KiB of combined guest output. `--max-instructions` sets the instruction budget, including zero. `--max-output` can lower the output cap. Status 124 signals a spent instruction budget and 125 signals a loader, guest, or host error. Guest exit statuses can collide with those values, so consult stderr or use the typed C++ API when distinguishing them matters.
+
+`make sanitize` builds with AddressSanitizer and UndefinedBehaviorSanitizer. On hosts where LeakSanitizer cannot attach, use `ASAN_OPTIONS=detect_leaks=0 make sanitize`. `make test` uses QEMU user-mode, RISC-V GNU binutils and LLVM MC when available. It reports any skips. `make benchmark` measures a controlled counting loop.
+
+## Project references
+
+- [Architecture and contracts](ARCHITECTURE.md)
+- [ISA and syscall support](ISA_SUPPORT.md)
+- [Threat model](SECURITY.md) and [known limitations](KNOWN_LIMITATIONS.md)
+- [Requirements](REQUIREMENTS.md), [test report](TEST_REPORT.md), and [benchmarks](BENCHMARKS.md)
+- [Prior art](PRIOR_ART.md), [roadmap](ROADMAP.md), and [progress](PROGRESS.md)
+
+Only run locally generated or explicitly trusted inputs. The project is MIT-licensed. See [LICENSE](LICENSE).

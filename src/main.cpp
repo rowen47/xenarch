@@ -15,7 +15,7 @@ bool number(std::string_view text, std::uint64_t& value) {
 }
 
 void usage(std::ostream& output) {
-    output << "Usage: xenarch [--trace] [--stats] [--max-instructions N] "
+    output << "Usage: xenarch [--backend interpreter|blocks] [--trace] [--stats] [--max-instructions N] "
               "[--max-output N] ELF\n";
 }
 
@@ -34,12 +34,24 @@ int main_run(int argc, char** argv) {
             positional = true;
         } else if (!positional && arg == "--trace") {
             options.trace = &std::cerr;
+        } else if (!positional && arg == "--backend") {
+            if (++index == argc) {
+                usage(std::cerr);
+                return 125;
+            }
+            const std::string_view backend(argv[index]);
+            if (backend == "blocks") options.backend = xenarch::Backend::blocks;
+            else if (backend == "interpreter") options.backend = xenarch::Backend::interpreter;
+            else {
+                usage(std::cerr);
+                return 125;
+            }
         } else if (!positional && arg == "--stats") {
             stats = true;
         } else if (!positional && (arg == "--max-instructions" || arg == "--max-output")) {
             std::uint64_t value{};
             if (++index == argc || !number(argv[index], value) ||
-                (arg == "--max-output" && value > 64U * 1024U)) {
+                (arg == "--max-output" && value > xenarch::default_output_limit)) {
                 usage(std::cerr);
                 return 125;
             }

@@ -71,7 +71,7 @@ Image load_elf(std::span<const std::uint8_t> file) {
             continue;
         }
         if (type == PT_NOTE || type == PT_PHDR || type == PT_GNU_EH_FRAME ||
-            type == PT_LOPROC + 3) { // PT_RISCV_ATTRIBUTES
+            type == PT_RISCV_ATTRIBUTES) {
             if (!contains(file.size(), offset, filesz)) {
                 return LoadError{"metadata program header exceeds file"};
             }

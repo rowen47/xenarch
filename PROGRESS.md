@@ -12,5 +12,14 @@
 - Built the CLI and interpreter with GCC. The initial suite passed 39,664 core assertions and 17 CLI runs, including 448 arithmetic results checked against Python.
 - LLVM MC 18.1 decoded 2,539 generated fixture words and rejected six malformed words. QEMU was absent from PATH in this run.
 - The loader ran freestanding static ELF64 images with exit, output, BSS, stack use and a backward branch. Precise faults and execution budgets passed.
-- The sandbox rejected writes to the repository's Git metadata. A normal local checkpoint requires write access to that repository metadata.
-- Pending portable block translation, backend equivalence tests, sanitizer runs and measurements.
+- The Git checkpoint was created as `19013a6` after access was granted to the protected repository metadata.
+- Outstanding at this milestone were block translation, sanitizer verification and performance measurements.
+
+## 3. Portable translation and verification
+
+- Added an execution-local block translator and cache. Both backends preserve fault PC, instruction budgets, output and traces. The entire core suite passed for each backend.
+- Added independent QEMU comparisons and a static ELF produced by GNU RISC-V binutils. Optional tools were extracted in the checkout and stayed outside the tracked tree.
+- Verified 39,664 assertions per backend, 44 CLI runs, 448 arithmetic vectors per backend, 2,539 LLVM MC decode checks on fixture words and eight QEMU process comparisons. AddressSanitizer and UndefinedBehaviorSanitizer passed with leak detection disabled due to the sandbox.
+- Two optimized builds in separate build directories in this checkout produced identical CLI SHA-256 digests.
+- Measured 21.65 million guest instructions/s for the interpreter and 117.58 million for portable blocks on a counting loop. The checkout including both optimized builds, sanitizer build, fixtures and local reference tools occupied about 48 MiB.
+- The next milestone is independent state and fault lockstep, with an adapter for architectural tests. Native lowering, broader Linux compatibility and isolation remain future work.

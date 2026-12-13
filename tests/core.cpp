@@ -20,6 +20,12 @@ constexpr std::uint64_t base = 0x10000;
 constexpr auto ones = std::numeric_limits<std::uint64_t>::max();
 constexpr auto high = std::uint64_t{1} << 63;
 std::size_t checks{};
+Backend backend{Backend::interpreter};
+
+RunResult run_selected(Machine& machine, RunOptions options = {}) {
+    options.backend = backend;
+    return run(machine, options);
+}
 
 void check(bool condition, std::source_location where = std::source_location::current()) {
     ++checks;
@@ -71,7 +77,7 @@ void evaluate(std::uint32_t word, std::uint64_t lhs, std::uint64_t rhs, std::uin
     auto machine = program({word});
     machine.cpu.set_reg(1, lhs);
     machine.cpu.set_reg(2, rhs);
-    auto result = run(machine, {.instruction_limit = 1});
+    auto result = run_selected(machine, {.instruction_limit = 1});
     check(result.stop == Stop::instruction_limit && result.retired == 1, where);
     check(machine.cpu.reg(3) == expected && machine.cpu.pc == base + 4 && machine.cpu.reg(0) == 0, where);
 }
@@ -118,7 +124,7 @@ void arithmetic() {
 
     auto zero = program({imm(0x13, 0, 99, 0, 0), imm(0x13, 0, 7, 3, 0)});
     zero.cpu.set_reg(0, 42);
-    check(run(zero, {.instruction_limit = 2}).retired == 2);
+    check(run_selected(zero, {.instruction_limit = 2}).retired == 2);
     check(zero.cpu.reg(0) == 0 && zero.cpu.reg(3) == 7);
 }
 
@@ -152,7 +158,7 @@ void memory() {
         auto machine = program({imm(0x03, f3, 0xff8)});
         check(machine.memory.map(0x20000, 8, r, sign_data));
         machine.cpu.set_reg(1, 0x20008);
-        check(run(machine, {.instruction_limit = 1}).retired == 1);
+        check(run_selected(machine, {.instruction_limit = 1}).retired == 1);
         check(machine.cpu.reg(3) == expected[f3]);
     }
     for (unsigned f3 = 0; f3 < 4; ++f3) {
@@ -161,27 +167,27 @@ void memory() {
         check(machine.memory.map(0x20000, 8, r | w));
         machine.cpu.set_reg(1, 0x20008);
         machine.cpu.set_reg(2, 0x123456789abcdef0ULL);
-        check(run(machine, {.instruction_limit = 1}).retired == 1);
+        check(run_selected(machine, {.instruction_limit = 1}).retired == 1);
         std::array<std::uint8_t, 8> actual{}, expected_bytes{};
         put(expected_bytes, 0, 1U << f3, 0x123456789abcdef0ULL);
         check(machine.memory.read(0x20000, actual) && actual == expected_bytes);
     }
     auto to_zero = program({imm(0x03, 2, 0, 0)});
     to_zero.cpu.set_reg(1, 0x20000);
-    fault_is(run(to_zero), Cause::load_access, 0x20000);
+    fault_is(run_selected(to_zero), Cause::load_access, 0x20000);
     check(to_zero.cpu.pc == base);
 
     auto misload = program({imm(0x03, 3, 0)});
     misload.cpu.set_reg(1, 0x20001);
     misload.cpu.set_reg(3, 123);
-    fault_is(run(misload), Cause::load_misaligned, 0x20001);
+    fault_is(run_selected(misload), Cause::load_misaligned, 0x20001);
     check(misload.cpu.reg(3) == 123);
 
     auto store = program({reg(0x23, 3, 0, 0)});
     store.cpu.set_reg(1, base + 1);
-    fault_is(run(store), Cause::store_misaligned, base + 1);
+    fault_is(run_selected(store), Cause::store_misaligned, base + 1);
     store.cpu.set_reg(1, base);
-    fault_is(run(store), Cause::store_access, base);
+    fault_is(run_selected(store), Cause::store_access, base);
 }
 
 void control_flow() {
@@ -191,42 +197,42 @@ void control_flow() {
         auto machine = program({branch(f3s[i], 8)});
         machine.cpu.set_reg(1, ones);
         machine.cpu.set_reg(2, 1);
-        check(run(machine, {.instruction_limit = 1}).retired == 1);
+        check(run_selected(machine, {.instruction_limit = 1}).retired == 1);
         check(machine.cpu.pc == base + (is_taken[i] ? 8 : 4));
     }
     auto backward = program({branch(0, 0x1ffc)});
-    check(run(backward, {.instruction_limit = 1}).retired == 1);
+    check(run_selected(backward, {.instruction_limit = 1}).retired == 1);
     check(backward.cpu.pc == base - 4);
 
     auto no_target_fault = program({branch(1, 2)});
-    check(run(no_target_fault, {.instruction_limit = 1}).retired == 1);
+    check(run_selected(no_target_fault, {.instruction_limit = 1}).retired == 1);
     auto target_fault = program({branch(0, 2)});
-    fault_is(run(target_fault), Cause::instruction_misaligned, base + 2);
+    fault_is(run_selected(target_fault), Cause::instruction_misaligned, base + 2);
     check(target_fault.cpu.pc == base);
 
     auto jal = program({jump(3, 0x100800)});
-    check(run(jal, {.instruction_limit = 1}).retired == 1);
+    check(run_selected(jal, {.instruction_limit = 1}).retired == 1);
     check(jal.cpu.reg(3) == base + 4 && jal.cpu.pc == base - 0xff800);
     auto jalr = program({imm(0x67, 0, 1, 1, 1)});
     jalr.cpu.set_reg(1, base + 8);
-    check(run(jalr, {.instruction_limit = 1}).retired == 1);
+    check(run_selected(jalr, {.instruction_limit = 1}).retired == 1);
     check(jalr.cpu.reg(1) == base + 4 && jalr.cpu.pc == base + 8);
 
     auto misjump = program({jump(3, 2)});
     misjump.cpu.set_reg(3, 55);
-    fault_is(run(misjump), Cause::instruction_misaligned, base + 2);
+    fault_is(run_selected(misjump), Cause::instruction_misaligned, base + 2);
     check(misjump.cpu.reg(3) == 55 && misjump.cpu.pc == base);
     auto bad_fetch = program({jump(3, 4)});
-    auto result = run(bad_fetch);
+    auto result = run_selected(bad_fetch);
     fault_is(result, Cause::instruction_access, base + 4);
     check(result.retired == 1 && bad_fetch.cpu.reg(3) == base + 4);
 
     auto odd_fetch = program({0x13});
     odd_fetch.cpu.pc += 2;
-    fault_is(run(odd_fetch), Cause::instruction_misaligned, base + 2);
+    fault_is(run_selected(odd_fetch), Cause::instruction_misaligned, base + 2);
     auto no_exec = Machine{};
     check(no_exec.memory.map(0, 4, r));
-    fault_is(run(no_exec), Cause::instruction_access, 0);
+    fault_is(run_selected(no_exec), Cause::instruction_access, 0);
 }
 
 void faults_and_limits() {
@@ -234,27 +240,27 @@ void faults_and_limits() {
                             imm(0x1b, 1, 32), imm(0x13, 5, 0x200), imm(0x67, 1, 0),
                             imm(0x03, 7, 0), reg(0x23, 4, 0), branch(2, 0)}) {
         auto machine = program({bits});
-        const auto result = run(machine);
+        const auto result = run_selected(machine);
         fault_is(result, Cause::illegal_instruction, bits);
         check(result.retired == 0 && machine.cpu.pc == base);
     }
     auto fence = program({0x0ff0000f, 0x8330000f, 0xf331820f});
-    check(run(fence, {.instruction_limit = 3}).retired == 3);
+    check(run_selected(fence, {.instruction_limit = 3}).retired == 3);
     auto breakpoint = program({0x00100073});
-    fault_is(run(breakpoint), Cause::breakpoint, base);
+    fault_is(run_selected(breakpoint), Cause::breakpoint, base);
     auto syscall = program({0x00000073});
     syscall.cpu.set_reg(17, 999);
-    fault_is(run(syscall), Cause::unsupported_syscall, 999);
+    fault_is(run_selected(syscall), Cause::unsupported_syscall, 999);
     auto loop = program({imm(0x13, 0, 1, 3, 3), jump(0, 0x1ffffc)});
-    auto result = run(loop, {.instruction_limit = 0});
+    auto result = run_selected(loop, {.instruction_limit = 0});
     check(result.stop == Stop::instruction_limit && result.retired == 0 && loop.cpu.pc == base);
-    result = run(loop, {.instruction_limit = 17});
+    result = run_selected(loop, {.instruction_limit = 17});
     check(result.stop == Stop::instruction_limit && result.retired == 17 &&
           loop.cpu.reg(3) == 9 && loop.cpu.pc == base + 4);
 
     auto tracing = program({0x13, 0});
     std::ostringstream trace;
-    result = run(tracing, {.trace = &trace});
+    result = run_selected(tracing, {.trace = &trace});
     check(trace.str() == "0 pc=0x10000 word=0x00000013 next=0x10004\n"
                          "1 pc=0x10004 word=0x00000000 fault=illegal-instruction value=0x0\n");
 }
@@ -342,7 +348,7 @@ void properties() {
             const auto rs = (word >> 15) & 31U;
             auto machine = program({word});
             if (rs) machine.cpu.set_reg(static_cast<std::uint8_t>(rs), lhs);
-            check(run(machine, {.instruction_limit = 1}).retired == 1);
+            check(run_selected(machine, {.instruction_limit = 1}).retired == 1);
             const auto expected = rs ? result : static_cast<std::uint64_t>(immediate);
             check(machine.cpu.reg(static_cast<std::uint8_t>(rd)) == (rd ? expected : 0));
         }
@@ -364,12 +370,14 @@ void properties() {
 
 }
 
-int main() {
+int main(int argc, char** argv) {
+    if (argc == 2 && std::string_view(argv[1]) == "blocks") backend = Backend::blocks;
+    else if (argc != 1) return 2;
     arithmetic();
     memory();
     control_flow();
     faults_and_limits();
     executable_validation();
     properties();
-    std::cout << checks << " assertions passed, including 50,000 decoder and 5,000 ELF mutation inputs\n";
+    std::cout << (backend == Backend::blocks ? "Blocks: " : "Interpreter: ") << checks << " assertions passed, including 50,000 decoder and 5,000 ELF mutation inputs\n";
 }

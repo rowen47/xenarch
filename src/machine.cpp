@@ -30,7 +30,7 @@ namespace detail {
 namespace {
 
 using namespace ir;
-constexpr unsigned instruction_bytes = 4;
+
 
 std::uint64_t operand(const Cpu& cpu, const Operand& value) {
     if (const auto* reg = std::get_if<Reg>(&value)) return cpu.reg(reg->index);
@@ -81,14 +81,14 @@ std::uint64_t extend_load(std::uint64_t value, unsigned bytes) {
 }
 
 std::optional<Fault> target_fault(std::uint64_t target) {
-    if (target % instruction_bytes != 0) return Fault{Cause::instruction_misaligned, target};
+    if (target % rv64_instruction_bytes != 0) return Fault{Cause::instruction_misaligned, target};
     return {};
 }
 
 std::optional<Fault> apply(Machine& machine, const Operation& operation,
                            const RunOptions& options, std::size_t& output_used, RunResult& result) {
     auto& cpu = machine.cpu;
-    auto next = cpu.pc + instruction_bytes;
+    auto next = cpu.pc + rv64_instruction_bytes;
     const auto fault = std::visit([&](const auto& op) -> std::optional<Fault> {
         using T = std::decay_t<decltype(op)>;
         if constexpr (std::is_same_v<T, Integer>) {
@@ -159,7 +159,7 @@ void trace(std::ostream& output, std::uint64_t retired, std::uint64_t pc,
 
 FetchResult fetch_instruction(const Machine& machine, std::uint64_t pc) {
     if (auto fault = target_fault(pc)) return *fault;
-    std::array<std::uint8_t, instruction_bytes> buffer{};
+    std::array<std::uint8_t, rv64_instruction_bytes> buffer{};
     if (!machine.memory.fetch(pc, buffer)) return Fault{Cause::instruction_access, pc};
     const auto bits = static_cast<std::uint32_t>(little_endian(buffer));
     if (auto operation = rv64::decode(bits)) return Instruction{bits, *operation};
@@ -189,6 +189,7 @@ bool execute(Machine& machine, const FetchResult& instruction,
 }
 
 RunResult run(Machine& machine, const RunOptions& options) {
+    if (options.backend == Backend::blocks) return detail::run_blocks(machine, options);
     RunResult result;
     std::size_t output_used{};
     while (result.retired < options.instruction_limit) {

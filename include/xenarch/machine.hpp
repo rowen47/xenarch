@@ -46,10 +46,15 @@ struct RunResult {
     std::vector<Output> output;
 };
 
+enum class Backend { interpreter, blocks };
+
+inline constexpr std::size_t default_output_limit = 64U * 1024U;
+
 struct RunOptions {
     std::uint64_t instruction_limit{1'000'000};
-    std::size_t output_limit{64U * 1024U};
+    std::size_t output_limit{default_output_limit};
     std::ostream* trace{}; // One record per attempted instruction.
+    Backend backend{Backend::interpreter};
 };
 
 /// Run synchronously. On faults, PC identifies the faulting instruction and
