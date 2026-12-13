@@ -7,9 +7,24 @@ import resource
 import subprocess
 import sys
 
-from fixtures import DATA, TEXT, addi, branch, elf, immediate, lui, store
+from fixtures import DATA, TEXT, addi, branch, elf_text, immediate, lui, store, terminate
 from lockstep import Case, MEMORY_SIZE, SIGNALS, directed, fields, generated_i, generated_m, jal, safe_boundary
-from qemu_gdb import ConnectionClosed, exception_dump, reference, verify_reference, REFERENCE_SHA256
+from qemu_gdb import CPU, ConnectionClosed, exception_dump, reference, verify_reference, REFERENCE_SHA256
+
+
+class MixedCase(Case):
+    """Known compressed and full-width words, including an unaligned 32-bit PC."""
+
+    def chunks(self):
+        # C.BNEZ x9,-10 uses the same PC as the reference GDB branch stop.
+        offset = -10 & 0x1ff
+        loop = (0xe081 | (offset & 0x100) << 4 | (offset & 0xc0) >> 1 |
+                (offset & 0x20) >> 3 | (offset & 0x18) << 7 | (offset & 6) << 2)
+        return [
+            (4, lui(2, DATA)), (2, 0x0001), (4, lui(8, DATA)), (2, 0x4495),  # C.LI x9,5
+            (2, 0x6008), (4, addi(10, 10, 7)), (2, 0xe008), (2, 0x14fd), (2, loop),
+            *((4, word) for word in terminate(37)),
+        ]
 
 
 def corpus():
@@ -33,6 +48,10 @@ def corpus():
     ), terminal=True), 1024
 
 
+    for budget in (5, 12, 23, 1024):
+        yield MixedCase("mixed-width-loop", ()), budget
+
+
 def failure(kind, actual, expected):
     raise AssertionError({"kind": kind, "xenarch": actual, "qemu": expected})
 
@@ -42,17 +61,24 @@ def same(actual, expected, initial=False):
         failure("state", actual, diff)
 
 
-def word_at(words, pc):
-    index = (pc - TEXT) // 4
-    if pc % 4 == 0 and 0 <= index < len(words):
-        return words[index]
-    return None
+def memory_word(word):
+    if word is None:
+        return False
+    quadrant = word & 3
+    if quadrant == 3:
+        return (word & 0x7f) in (0x03, 0x23)
+    return quadrant in (0, 2) and (word >> 13) in (2, 3, 6, 7)
 
 
 def compare(case, budget, probe, qemu, directory):
-    words = case.words()
+    mixed = isinstance(case, MixedCase)
+    chunks = case.chunks() if mixed else [(4, word) for word in case.words()]
+    words, code = {}, bytearray()
+    for length, word in chunks:
+        words[TEXT + len(code)] = word
+        code.extend(word.to_bytes(length, "little"))
     fixture = directory / f"{case.name}-{budget}.elf"
-    fixture.write_bytes(elf(words, case.data()))
+    fixture.write_bytes(elf_text(code, case.data(), compressed=mixed))
     fixture.chmod(0o700)
     call = subprocess.run([probe, fixture, str(DATA), str(MEMORY_SIZE), str(budget), "native-blocks"],
                           capture_output=True, check=True, timeout=10)
@@ -78,7 +104,7 @@ def compare(case, budget, probe, qemu, directory):
         assert guards == 1 and final["native_memory_retired"] > 0, final
     assert budget == final["retired"] or final["fault"] or final["exit"] is not None, final
 
-    with reference(qemu, fixture, directory) as (rsp, process):
+    with reference(qemu, fixture, directory, "rv64,c=true" if mixed else CPU) as (rsp, process):
         state = rsp.state(DATA, MEMORY_SIZE)
         same(initial, state, initial=True)
         changes = 0
@@ -88,14 +114,13 @@ def compare(case, budget, probe, qemu, directory):
                 same(event, state, initial=retired == 0)
                 delta = event["delta"]
                 start_pc = history[-delta][0] if delta else state["pc"]
-                memory_ops = sum(op is not None and (op & 0x7f) in (0x03, 0x23)
-                                 for _, op in (history[-delta:] if delta else ()))
+                memory_ops = sum(memory_word(op) for _, op in (history[-delta:] if delta else ()))
                 assert (event["start_pc"], event["memory_delta"]) == (start_pc, memory_ops), event
                 if event["guard_miss"]:
-                    assert (word_at(words, state["pc"]) & 0x7f) in (0x03, 0x23), event
+                    assert memory_word(words.get(state["pc"])), event
             if retired == final["retired"]:
                 break
-            word = word_at(words, state["pc"])
+            word = words.get(state["pc"])
             if not safe_boundary(word, state, final["fault"]):
                 failure("unsafe-reference-boundary", state, word)
             history.append((state["pc"], word))
@@ -119,7 +144,7 @@ def compare(case, budget, probe, qemu, directory):
             state = next_state
         assert not checkpoints
         if final["fault"]:
-            word = word_at(words, state["pc"])
+            word = words.get(state["pc"])
             if not safe_boundary(word, state, final["fault"]):
                 failure("unsafe-reference-fault", state, word)
             cause = final["fault"]["cause"]

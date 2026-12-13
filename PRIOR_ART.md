@@ -16,3 +16,25 @@
 The technical direction is a backend comparison framework built around instruction-level state deltas, faults, bounded replay and trace comparison. A publishable contribution would require identifying concrete correctness differences or measuring the cost of precise observation across backends on a shared corpus. Emulation, IRs, translation-block caching, differential execution and reverse execution are established techniques.
 
 Use external tools for reference execution, assembling, linking and eventually host code generation. Keep guest-visible semantics and the observability contract internal so each backend can be tested against the same boundaries. Current repository code and fixture assembly are original to this project, with the linked specifications and implementations used as references. External packages used in verification are unmodified and are excluded from version control.
+
+## Experimental sprint assessment
+
+Xenarch's evidence is strongest at the boundary between guest semantics and
+backend verification. The same small IR powers separate step, portable-block
+and native paths. The project can compare observable state after actual native
+block exits with an independent single-step reference and reproduce seeded
+failures. QEMU TCG already has mature translation blocks and precise state
+recovery. Unicorn already provides fine-grained instrumentation. FEX and
+Box64 address application compatibility and translation performance at a
+different scale. The sprint establishes a small, inspectable test subject.
+Those mechanisms and goals have substantial prior art.
+
+A focused research question is how checked memory specialization and
+instruction-observable recovery trade off against throughput. Add a
+workload with frequent region changes, measure guard hit and miss rates, and
+compare code-generation cost, steady-state cost, and state recovery with a
+backend using explicit helper calls. Then test the cost of recording and
+replaying guest-visible memory and syscall effects at different observation
+granularities. Keep the instruction reference and workload fixed and publish
+the minimized divergences and measurement spread. Broader guest or Linux
+coverage is a separate engineering track.

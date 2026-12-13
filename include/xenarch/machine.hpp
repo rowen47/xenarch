@@ -32,6 +32,9 @@ private:
 struct Machine {
     Cpu cpu;
     Memory memory;
+    bool compressed{};
+
+    unsigned instruction_alignment() const { return compressed ? 2U : 4U; }
 };
 
 struct Output {
@@ -74,8 +77,10 @@ struct RunOptions {
     std::function<void(const Machine&, const NativeBlockExit&)> observe_native{};
 };
 
-/// Run synchronously. On faults, PC identifies the faulting instruction and
-/// retired excludes it. A successfully handled terminating ECALL retires.
+/// Run synchronously with exclusive access to machine. Observers may inspect
+/// the supplied state but must not mutate it or re-enter execution.
+/// Faults preserve the faulting PC and do not retire the instruction.
+/// A successfully handled terminating ECALL retires.
 RunResult run(Machine& machine, const RunOptions& options = {});
 
 }

@@ -1,4 +1,4 @@
-# RV64IM support
+# RV64IM and integer RV64C support
 
 | Group | Instructions |
 | --- | --- |
@@ -17,7 +17,24 @@
 
 Loads and stores are little-endian and must be naturally aligned. Loads to x0 still check memory and can fault. A taken branch or jump to an unaligned address faults on the control-transfer instruction. A jump to an aligned, inaccessible address completes and the subsequent fetch faults. JALR clears target bit zero. The single-hart execution environment serializes observable effects, so FENCE has no extra runtime effect. Reserved FENCE field combinations are treated as ordinary FENCE as prescribed for a base implementation. EBREAK stops with a breakpoint fault.
 
-Compressed, CSR, instruction-fetch fence, atomic, floating-point, vector and privileged instructions are outside the profile. Unsupported and malformed encodings produce an illegal-instruction fault with the fetched word. This profile always checks a four-byte fetch, with IALIGN=32.
+CSR, instruction-fetch fence, atomic, floating-point, vector and privileged instructions are outside the profile. Unsupported and malformed encodings produce an illegal-instruction fault with the fetched word. Unflagged ELF images use four-byte fetches and IALIGN=32.
+
+## Compressed integer profile
+
+ELF images with EF_RISCV_RVC enable IALIGN=16. Their instruction stream can
+interleave 16- and 32-bit instructions, including 32-bit instructions at
+halfword addresses. The upper parcel of a 32-bit instruction is permission
+checked separately. Links from compressed calls advance by two bytes.
+
+| Group | Instructions |
+| --- | --- |
+| Arithmetic, immediates and moves | C.NOP, C.ADDI, C.ADDIW, C.ADDI16SP, C.ADDI4SPN, C.LI, C.LUI, C.MV, C.ADD, C.ADDW, C.SUB, C.SUBW |
+| Logic and shifts | C.AND, C.ANDI, C.OR, C.XOR, C.SLLI, C.SRLI, C.SRAI |
+| Memory | C.LW, C.LD, C.SW, C.SD, C.LWSP, C.LDSP, C.SWSP, C.SDSP |
+| Control and environment | C.J, C.JR, C.JALR, C.BEQZ, C.BNEZ, C.EBREAK |
+
+Architectural hints have no visible effects. Reserved encodings, compressed
+floating-point instructions and additional Zc encodings trap. [RISC-V C extension](https://docs.riscv.org/reference/isa/v20240411/unpriv/c-st-ext.html)
 
 ## M arithmetic
 

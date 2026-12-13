@@ -52,3 +52,35 @@ A synthetic mismatch check exercised the reducer independently of QEMU. It
 preserved the original PC and differing register while reducing 12 candidate
 words to two active words in 18 trials. A competing failure on another register
 was not accepted as a reproduction.
+
+## 0.1.0 freeze verification
+
+| Coverage | Result |
+| --- | --- |
+| Core regression | 39,773 assertions each for the interpreter and portable blocks, 39,777 for native. The suite includes 50,000 decoder inputs, 5,000 ELF mutations, cross-region guard misses and mixed-width fetch/entry faults. |
+| CLI regression | 72 backend runs, including the prior I/M Python arithmetic oracles, deterministic trace and ten QEMU process outcome comparisons. |
+| Pinned QEMU native instruction lockstep | 76 fixtures, 17,205 successful state comparisons, 14,220 generated-code steps, seven fault cases, three policy cases, 136 syscall boundaries and 836 memory-changing steps. |
+| Multi-instruction native exits | 41 runs, 462 native exits, 251 multi-instruction exits, nine faults and two dynamic guard exits. QEMU state independently confirmed 820 native memory operations and 221 memory-changing steps. Mixed-width cases and ten budget cutoffs were included. |
+| RISC-V International architectural signatures | All 95 selected test files matched QEMU byte-for-byte on all three backends. They comprise 50 I, 13 M, and 32 C cases. Sixteen files requiring privileged trap setup or unsupported Zc extensions were excluded and are listed in `build/architectural/results.json`. |
+| Freestanding C | GCC 13.3.0 cross-compiled a 96-node weighted directed graph workload which computes shortest paths for 256 sources. Both static ELF variants retired 18,133,134 instructions under all Xenarch backends. All four engines agreed with a heap-based Python oracle on digest `fa6c1b1522572930`. The compressed build's .text was 530 bytes versus 704 bytes for RV64IM. |
+
+The architectural test input is [upstream 3.9.1](https://github.com/riscv/riscv-arch-test/tree/3.9.1)
+with the archive digest pinned in the runner. The upstream instruction bodies
+were left intact. The Linux adapter emits raw signatures, and the RV64IM
+harness uses four-byte alignment padding. The reference is QEMU Linux-user,
+with the same LP64 soft-float ELF files and an explicit C setting for
+both profiles. This is subset architectural coverage using a signature oracle.
+Current ACT certification and formal verification were outside the sprint scope.
+
+The same core, CLI, architectural, C guest, native instruction-lockstep and
+native block-exit suites passed under ASan/UBSan. LeakSanitizer remained disabled
+because the sandbox blocks its attach operation. Sanitizers covered the host
+C++ paths. Generated code was exercised by the differential and architectural
+checks.
+
+Repeated optimized builds in separate directories in the same checkout were
+byte-identical for the host CLI and both guest ELFs. The SHA-256 digests were
+`ed9940c26deb398aab734df76c067073d2af8c7aec3002396b8778061ac434f9` for the CLI,
+`311de29dd96797d50b5130e4aebfd2da90bf232f1ecdcbc274f3ab9b3a4d22f4` for the
+RV64IM guest and `60500c4e8ef6086a6b6b649b71410d0c94a6d3ab6d0efc546e9da68f3eee9a9c`
+for the RV64IMC guest.

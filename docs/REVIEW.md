@@ -1,0 +1,14 @@
+# Pre-freeze technical review
+
+| Area | Reviewed invariant and evidence | Remaining exposure |
+| --- | --- | --- |
+| Fetch and decode | Unflagged ELF keeps IALIGN=32. RVC enables halfword PCs, checks both parcels of full instructions and propagates length through links, trace, budget and block successor. Tests cover a denied upper parcel, a halfword entry, reserved encodings and mixed native exits. | ELF ISA attributes are metadata. The loader checks ABI flags and execution rejects unsupported encodings as encountered. No privileged, floating-point or additional Zc profile is implemented. |
+| Native memory and cache | One native address operand is formed only after alignment and unsigned range checks in a region sampled with matching permissions. A guard returns before the access, with the first unexecuted PC and exact completed count. Cross-region fallback preserves atomic permission validation. The cache and embedded region pointers live only during a synchronous run with immutable layout and W^X. | Re-entrant observers, guest remapping, self-modifying code, and concurrent execution would violate that lifetime contract. A guest that repeatedly changes regions may take costly fallback paths. |
+| Integer semantics and host ABI | Guest arithmetic uses unsigned modulo operations where appropriate. Signed division guards the minimum/−1 case and all zero divisors. Word operations and compressed aliases reuse the semantic IR. The x86-64 System V leaf clobbers caller-saved registers and returns PC and retired count in the two integer return registers. | The emitted code itself has no sanitizer instrumentation. Differential exits and independent signatures check its behavior on the covered corpus. There is no independent machine-code validator. |
+| Faults and budget | Native exits materialize register and memory effects and the exact successor PC before fallback or observation. A prefix beyond the remaining budget stays in the portable executor. QEMU checks compare actual materialized multi-step exits, guard exits and faulting state. | Linux-user signals are coarse, some instruction-alignment traps are exposed by a QEMU diagnostic dump, and QEMU does not reveal an architectural instruction-retired CSR through this harness. |
+| Loader and host boundary | Input and mapping lengths are capped and checked without wrapping. Guest addresses are not direct host addresses. Guest output is captured for two known descriptors; unsupported syscalls fail explicitly. | Host-defined I/O and allocation behavior are outside guest architecture. This in-process prototype has no audited isolation boundary. |
+
+The highest-value follow-up is to stress guarded loads/stores with changing
+regions and high block-cache churn, using the same independent state comparison
+at exits. That provides a useful test before redesigning cache lifetime,
+expanding Linux compatibility, or replacing the direct emitter.

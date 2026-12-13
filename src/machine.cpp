@@ -128,15 +128,15 @@ std::uint64_t extend_load(std::uint64_t value, unsigned bytes) {
     }
 }
 
-std::optional<Fault> target_fault(std::uint64_t target) {
-    if (target % rv64_instruction_bytes != 0) return Fault{Cause::instruction_misaligned, target};
+std::optional<Fault> target_fault(std::uint64_t target, unsigned alignment) {
+    if (target % alignment != 0) return Fault{Cause::instruction_misaligned, target};
     return {};
 }
 
-std::optional<Fault> apply(Machine& machine, const Operation& operation,
+std::optional<Fault> apply(Machine& machine, const Instruction& instruction,
                            const RunOptions& options, std::size_t& output_used, RunResult& result) {
     auto& cpu = machine.cpu;
-    auto next = cpu.pc + rv64_instruction_bytes;
+    auto next = cpu.pc + instruction.length;
     const auto fault = std::visit([&](const auto& op) -> std::optional<Fault> {
         using T = std::decay_t<decltype(op)>;
         if constexpr (std::is_same_v<T, Integer>) {
@@ -170,12 +170,12 @@ std::optional<Fault> apply(Machine& machine, const Operation& operation,
         } else if constexpr (std::is_same_v<T, Branch>) {
             if (taken(op.condition, cpu.reg(op.left.index), cpu.reg(op.right.index))) {
                 next = cpu.pc + op.offset;
-                return target_fault(next);
+                return target_fault(next, machine.instruction_alignment());
             }
         } else if constexpr (std::is_same_v<T, Jump>) {
             const auto base = op.base ? cpu.reg(op.base->index) : cpu.pc;
             const auto target = (base + op.offset) & op.target_mask;
-            if (const auto invalid = target_fault(target)) return invalid;
+            if (const auto invalid = target_fault(target, machine.instruction_alignment())) return invalid;
             cpu.set_reg(op.link.index, next);
             next = target;
         } else if constexpr (std::is_same_v<T, Effect>) {
@@ -187,7 +187,7 @@ std::optional<Fault> apply(Machine& machine, const Operation& operation,
             }
         }
         return {};
-    }, operation);
+    }, instruction.operation);
     if (!fault) cpu.pc = next;
     return fault;
 }
@@ -198,7 +198,7 @@ void trace(std::ostream& output, std::uint64_t retired, std::uint64_t pc,
     std::ostringstream line;
     line << retired << " pc=0x" << std::hex << pc;
     if (const auto* decoded = std::get_if<Instruction>(&instruction)) {
-        line << " word=0x" << std::setw(8) << std::setfill('0') << decoded->word;
+        line << " word=0x" << std::setw(decoded->length * 2) << std::setfill('0') << decoded->word;
     } else if (fault && fault->cause == Cause::illegal_instruction) {
         line << " word=0x" << std::setw(8) << std::setfill('0') << fault->value;
     }
@@ -210,12 +210,25 @@ void trace(std::ostream& output, std::uint64_t retired, std::uint64_t pc,
 }
 
 FetchResult fetch_instruction(const Machine& machine, std::uint64_t pc) {
-    if (auto fault = target_fault(pc)) return *fault;
+    if (auto fault = target_fault(pc, machine.instruction_alignment())) return *fault;
     std::array<std::uint8_t, rv64_instruction_bytes> buffer{};
-    if (!machine.memory.fetch(pc, buffer)) return Fault{Cause::instruction_access, pc};
+    if (machine.compressed) {
+        const auto first = std::span(buffer).first<2>();
+        if (!machine.memory.fetch(pc, first)) return Fault{Cause::instruction_access, pc};
+        const auto parcel = static_cast<std::uint16_t>(little_endian(first));
+        if ((parcel & 3U) != 3U) {
+            if (const auto operation = rv64::decode_compressed(parcel)) {
+                return Instruction{parcel, *operation, 2};
+            }
+            return Fault{Cause::illegal_instruction, parcel};
+        }
+        const auto second = std::span(buffer).last<2>();
+        if (!machine.memory.fetch(pc + 2, second)) return Fault{Cause::instruction_access, pc + 2};
+    } else if (!machine.memory.fetch(pc, buffer)) {
+        return Fault{Cause::instruction_access, pc};
+    }
     const auto bits = static_cast<std::uint32_t>(little_endian(buffer));
     if (auto operation = rv64::decode(bits)) return Instruction{bits, *operation};
-    // Short encodings are rejected even if only the first parcel belongs to C.
     return Fault{Cause::illegal_instruction, bits};
 }
 
@@ -223,7 +236,7 @@ bool execute(Machine& machine, const FetchResult& instruction,
              const RunOptions& options, std::size_t& output_used, RunResult& result) {
     const auto pc = machine.cpu.pc;
     if (const auto* decoded = std::get_if<Instruction>(&instruction)) {
-        result.fault = apply(machine, decoded->operation, options, output_used, result);
+        result.fault = apply(machine, *decoded, options, output_used, result);
     } else {
         result.fault = std::get<Fault>(instruction);
     }

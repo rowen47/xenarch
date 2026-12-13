@@ -374,7 +374,7 @@ void executable_validation() {
         Patch{0, 1, 0}, Patch{4, 1, 1}, Patch{5, 1, 2}, Patch{6, 1, 0},
         Patch{7, 1, 1}, Patch{8, 1, 1}, Patch{16, 2, 3}, Patch{18, 2, 62},
         Patch{20, 4, 0}, Patch{24, 8, base + 2}, Patch{24, 8, base + 4},
-        Patch{32, 8, ones}, Patch{48, 4, 1}, Patch{52, 2, 0}, Patch{54, 2, 0},
+        Patch{32, 8, ones}, Patch{48, 4, 2}, Patch{52, 2, 0}, Patch{54, 2, 0},
         Patch{56, 2, 0}, Patch{56, 2, 129}, Patch{64, 4, 2}, Patch{64, 4, 3},
         Patch{64, 4, 7}, Patch{68, 4, 7}, Patch{68, 4, 4}, Patch{68, 4, 13},
         Patch{72, 8, ones}, Patch{80, 8, ones - 3}, Patch{96, 8, 9},
@@ -395,6 +395,41 @@ void executable_validation() {
     put(stack_collision, 24, 8, stack_top - 4);
     put(stack_collision, 80, 8, stack_top - 4);
     check(std::holds_alternative<LoadError>(load_elf(stack_collision)));
+}
+
+void compressed_instructions() {
+    Machine machine;
+    machine.compressed = true;
+    machine.cpu.pc = base;
+    // C.NOP, ADDI x6,x0,7 at a halfword boundary, then C.EBREAK.
+    constexpr std::array<std::uint8_t, 8> mixed{1, 0, 0x13, 0x03, 0x70, 0, 2, 0x90};
+    check(machine.memory.map(base, mixed.size(), x, mixed));
+    const auto result = run_selected(machine);
+    fault_is(result, Cause::breakpoint, base + 6);
+    check(result.retired == 2 && machine.cpu.pc == base + 6 && machine.cpu.reg(6) == 7);
+
+    Machine split;
+    split.compressed = true;
+    split.cpu.pc = base + 2;
+    check(split.memory.map(base + 2, 2, x, std::span(mixed).subspan(2, 2)));
+    check(split.memory.map(base + 4, 2, r, std::span(mixed).subspan(4, 2)));
+    fault_is(run_selected(split), Cause::instruction_access, base + 4);
+    check(split.cpu.pc == base + 2 && split.cpu.reg(6) == 0);
+
+    for (const auto reserved : std::array<std::uint16_t, 5>{0x0000, 0x8002, 0x2001, 0x6002, 0x6181}) {
+        check(!rv64::decode_compressed(reserved));
+    }
+
+    auto bytes = elf_fixture();
+    put(bytes, 48, 4, 1); // EF_RISCV_RVC
+    put(bytes, 24, 8, base + 2);
+    put(bytes, 128, 4, 0x00010001); // Entry ends in a complete C.NOP parcel.
+    auto image = load_elf(bytes);
+    auto* loaded = std::get_if<Machine>(&image);
+    check(loaded && loaded->compressed && loaded->cpu.pc == base + 2);
+    check(run_selected(*loaded, {.instruction_limit = 1}).retired == 1);
+    put(bytes, 130, 2, 0x0013); // Beginning of a 32-bit instruction lacks file bytes.
+    check(std::holds_alternative<LoadError>(load_elf(bytes)));
 }
 
 void properties() {
@@ -446,6 +481,7 @@ int main(int argc, char** argv) {
     control_flow();
     faults_and_limits();
     executable_validation();
+    compressed_instructions();
     properties();
     constexpr std::array names{"Interpreter: ", "Blocks: ", "Native: "};
     std::cout << names[static_cast<std::size_t>(backend)] << checks << " assertions passed, including 50,000 decoder and 5,000 ELF mutation inputs\n";

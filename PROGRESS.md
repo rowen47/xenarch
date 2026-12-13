@@ -51,3 +51,14 @@
 - The RISC-V International 3.9.1 test runner matched QEMU signatures on all 63 selected RV64I/M files under each backend. The privileged instruction-alignment test was excluded. This is adapted architectural coverage.
 - A workspace-local GCC 13.3 compiled the freestanding Dijkstra workload. All three backends and QEMU matched the heap-based Python oracle. All three Xenarch backends retired 18,133,134 instructions. Native handled 3,845,204 loads or stores.
 - The 72-run CLI regression suite passes. Final certification limits, sanitizer results, compressed support and performance comparison are tracked at sprint freeze.
+
+## 8. Experimental release freeze
+
+- Added integer RV64C selected by the RVC ELF flag. The legacy RV64IM alignment and fault behavior remains in place for unflagged binaries.
+- Passed 95 upstream signature cases under all three backends, including 32 compressed tests. A further 16 upstream files require unsupported Zc or privileged trap facilities.
+- Passed 41 independent native block-exit runs with mixed widths. The 462 compared exits included 251 multi-instruction exits and two dynamic guard exits. The 76-fixture native instruction run compared 14,220 generated-code steps.
+- Verified the freestanding shortest-path result in both ELF variants. A second build reproduced the host CLI and both guest binaries byte-for-byte.
+- The regression, reference, architectural and compiled C guest checks passed on the optimized and sanitizer-instrumented release. LeakSanitizer was disabled due to the sandbox.
+- The interleaved baseline comparison measured an 8.3× native gain on the checked load/store loop and a 3.1× gain on the RV64IM graph program relative to 629ab68. QEMU was faster on all five measured workloads.
+- The checkout occupies about 628 MiB with source, ignored builds, locally unpacked tools, the test archive, and retained signatures. All release work stayed in the checkout.
+- [Release instructions](RELEASE.md), [technical review](docs/REVIEW.md), and [prior-art assessment](PRIOR_ART.md#experimental-sprint-assessment) document the supported scope and remaining research questions.

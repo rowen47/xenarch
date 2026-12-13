@@ -29,7 +29,9 @@ class Emitter {
 public:
     std::vector<std::uint8_t> bytes{0xf3, 0x0f, 0x1e, 0xfa}; // ENDBR64 for CET.
 
-    bool lower(const Operation& operation, std::uint64_t pc) {
+    bool lower(const Instruction& instruction, std::uint64_t pc, unsigned alignment) {
+        const auto& operation = instruction.operation;
+        const auto next = pc + instruction.length;
         if (const auto* op = std::get_if<Integer>(&operation)) {
             if (op->destination.index != 0) integer(*op);
             return true;
@@ -40,11 +42,11 @@ public:
         }
         if (const auto* op = std::get_if<Branch>(&operation)) {
             const auto target = pc + op->offset;
-            if (target % rv64_instruction_bytes != 0) return false;
+            if (target % alignment != 0) return false;
             operand(0, op->left);
             operand(1, op->right);
             emit({0x48, 0x39, 0xc8}); // cmp rax,rcx
-            constant(0, pc + rv64_instruction_bytes);
+            constant(0, next);
             constant(2, target);
             emit({0x48, 0x0f, condition(op->condition), 0xc2}); // cmovcc rax,rdx
             terminal_ = true;
@@ -52,8 +54,8 @@ public:
         }
         if (const auto* op = std::get_if<Jump>(&operation)) {
             const auto target = (pc + op->offset) & op->target_mask;
-            if (op->base || target % rv64_instruction_bytes != 0) return false;
-            put_reg(op->link, pc + rv64_instruction_bytes);
+            if (op->base || target % alignment != 0) return false;
+            put_reg(op->link, next);
             constant(0, target);
             terminal_ = true;
             return true;
@@ -262,11 +264,11 @@ NativeCode NativeCode::compile(std::span<const FetchResult> block, Machine& mach
             if (!window) break;
             emitter.store_memory(*store, *window, pc, count);
             memory_mask |= std::uint32_t{1} << count;
-        } else if (!emitter.lower(instruction->operation, pc)) {
+        } else if (!emitter.lower(*instruction, pc, machine.instruction_alignment())) {
             break;
         }
         ++count;
-        pc += rv64_instruction_bytes;
+        pc += instruction->length;
     }
     if (count == 0) return {};
     emitter.finish(pc, count);

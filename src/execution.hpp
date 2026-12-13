@@ -10,6 +10,7 @@ namespace xenarch::detail {
 struct Instruction {
     std::uint32_t word;
     ir::Operation operation;
+    std::uint8_t length{4};
 };
 using FetchResult = std::variant<Instruction, Fault>;
 

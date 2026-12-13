@@ -43,8 +43,9 @@ Image load_elf(std::span<const std::uint8_t> file) {
         file[EI_ABIVERSION] != 0) {
         return LoadError{"expected little-endian ELF64 with a supported ABI"};
     }
+    const auto elf_flags = field(file, 48, 4);
     if (field(file, 16, 2) != ET_EXEC || field(file, 18, 2) != EM_RISCV ||
-        field(file, 20, 4) != EV_CURRENT || field(file, 48, 4) != 0 ||
+        field(file, 20, 4) != EV_CURRENT || (elf_flags & ~std::uint64_t{EF_RISCV_RVC}) != 0 ||
         field(file, 52, 2) != elf_header_size || field(file, 54, 2) != program_header_size) {
         return LoadError{"expected static RV64 ET_EXEC with base ABI flags and standard headers"};
     }
@@ -55,9 +56,10 @@ Image load_elf(std::span<const std::uint8_t> file) {
         !contains(file.size(), phoff, phnum * program_header_size)) {
         return LoadError{"invalid program header table"};
     }
-    if (entry % 4 != 0) return LoadError{"misaligned entry point"};
-
     Machine machine;
+    machine.compressed = (elf_flags & EF_RISCV_RVC) != 0;
+    const auto alignment = machine.instruction_alignment();
+    if (entry % alignment != 0) return LoadError{"misaligned entry point"};
     bool entry_backed = false;
     for (std::size_t index = 0; index < phnum; ++index) {
         const auto header = file.subspan(phoff + index * program_header_size, program_header_size);
@@ -94,8 +96,10 @@ Image load_elf(std::span<const std::uint8_t> file) {
         if (!machine.memory.map(address, memsz, permissions(flags), file.subspan(offset, filesz))) {
             return LoadError{"load segment overlaps another mapping or exceeds the memory cap"};
         }
-        if ((flags & PF_X) != 0 && entry >= address && contains(filesz, entry - address, 4)) {
-            entry_backed = true;
+        if ((flags & PF_X) != 0 && entry >= address && contains(filesz, entry - address, alignment)) {
+            const auto instruction_offset = entry - address;
+            const bool short_entry = machine.compressed && (file[offset + instruction_offset] & 3) != 3;
+            entry_backed = short_entry || contains(filesz, instruction_offset, 4);
         }
     }
     if (!entry_backed) return LoadError{"entry point is outside executable file-backed bytes"};

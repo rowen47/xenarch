@@ -26,8 +26,10 @@ test: $(BUILD)/xenarch $(BUILD)/core-tests
 	$(BUILD)/core-tests native
 	$(PYTHON) tests/integration.py $(BUILD)/xenarch $(BUILD)/fixtures
 
+SANITIZE_TARGETS ?= test
+
 sanitize:
-	$(MAKE) BUILD=build-sanitize CXXFLAGS="-O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer -fno-pie" LDFLAGS="-fsanitize=address,undefined -no-pie" test
+	$(MAKE) BUILD=build-sanitize CXXFLAGS="-O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer -fno-pie" LDFLAGS="-fsanitize=address,undefined -no-pie" $(SANITIZE_TARGETS)
 
 -include $(OBJECTS:.o=.d)
 
@@ -61,3 +63,7 @@ ACT_ARCHIVE ?= build-tools/downloads/act-3.9.1.tar.gz
 .PHONY: architectural
 architectural: $(BUILD)/xenarch
 	$(PYTHON) tests/architectural.py $(BUILD)/xenarch $(QEMU_REFERENCE) $(ACT_ARCHIVE) $(BUILD)/architectural
+
+.PHONY: benchmark-release
+benchmark-release: freestanding $(BUILD)/fixtures/benchmark.elf
+	PYTHONPATH=tests $(PYTHON) tools/benchmark.py $(BUILD)/xenarch $(BUILD)/fixtures/benchmark.elf 		--qemu $(QEMU_REFERENCE) --c-guest $(BUILD)/freestanding $(BENCHMARK_ARGS)

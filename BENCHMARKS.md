@@ -29,3 +29,43 @@ The load/store loop starts each iteration with a native arithmetic instruction
 and executes its memory operations and remaining IR in the shared executor.
 These are controlled microbenchmarks. `make benchmark` prints the individual
 wall-time samples and native instruction counts.
+
+## 0.1.0 experimental release
+
+The release run compared the same ELF bytes and checked each exit status and
+output. The graph case additionally used the Python shortest-path oracle.
+The timer includes process launch, ELF loading, translation and guest execution.
+Each engine had a warm-up and seven samples, with the order rotated. Launches
+used ordinary scheduling on the Intel Core i7-14700HX with GCC 13.3.0 and
+QEMU user-mode 8.2.2. QEMU's throughput uses the Xenarch-verified guest
+instruction count as its numerator. QEMU retirement was not independently
+counted during timing.
+
+| Workload | Guest instructions | Interpreter | Portable blocks | Native | QEMU |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Countdown | 40,000,005 | 23.95 | 112.86 | 441.35 | 2,755.70 |
+| Integer mix | 12,000,005 | 22.36 | 116.60 | 992.26 | 1,485.67 |
+| Checked load/store | 10,000,011 | 21.80 | 76.02 | 645.88 | 1,509.17 |
+| C shortest paths, RV64IM | 18,133,134 | 23.03 | 96.74 | 387.32 | 1,740.57 |
+| C shortest paths, RV64IMC | 18,133,134 | 23.15 | 97.18 | 411.24 | 1,628.84 |
+
+Rates are millions of guest instructions per second computed from median wall
+time. The native load/store samples ranged from 14.57 to 22.93 ms with a 15.48 ms
+median. Native RV64IM shortest-path samples ranged from 43.64 to 56.56 ms
+with a 46.82 ms median. QEMU ranged from 3.86 to 7.25 ms and 9.77 to 15.74 ms
+on those two cases, respectively. These are observed ranges, with short timed
+runs especially sensitive to launch and scheduling variation. All individual
+samples and generated memory counts are saved in
+`build/fixtures/benchmark-results.json`.
+
+A freshly built `629ab68` native executable was interleaved on the two
+uncompressed memory workloads. The guarded release path moved the load/store
+median from **128.38 ms to 15.48 ms (8.3×)** and the C graph median from
+**143.96 ms to 46.82 ms (3.1×)**. The old path interpreted all memory accesses.
+The release graph native path retired 3,845,204 memory instructions with zero
+guard misses. These workloads favor stable mappings and hot blocks. Guard
+churn, cold translation cost, and Linux application throughput require their
+own measurements. QEMU was faster on all five measured workloads.
+
+To reproduce the baseline comparison, build `629ab68` in a separate directory
+inside this checkout and run `make benchmark-release 'BENCHMARK_ARGS=--baseline path/to/old/xenarch'`.

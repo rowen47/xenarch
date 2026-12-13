@@ -45,13 +45,13 @@ def build_guest(directory, isa="rv64im"):
     return fixture
 
 
-def verify(executable, qemu, directory):
+def verify(executable, qemu, directory, compressed=False):
     verify_reference(qemu)
-    fixture = build_guest(directory)
+    fixture = build_guest(directory, "rv64imc" if compressed else "rv64im")
     expected = expected_digest()
     commands = [[executable, "--backend", name, "--max-instructions", "100000000", "--stats", fixture]
                 for name in ("interpreter", "blocks", "native")]
-    commands += [[qemu, "-cpu", CPU, fixture]]
+    commands += [[qemu, "-cpu", "rv64,c=true" if compressed else CPU, fixture]]
     retired = set()
     for command in commands:
         result = subprocess.run(command, check=True, timeout=20, capture_output=True)
@@ -67,6 +67,8 @@ def verify(executable, qemu, directory):
 
 if __name__ == "__main__":
     try:
-        verify(*(Path(arg).resolve() for arg in sys.argv[1:]))
+        executable, qemu, directory = (Path(arg).resolve() for arg in sys.argv[1:])
+        verify(executable, qemu, directory)
+        verify(executable, qemu, directory / "compressed", compressed=True)
     except subprocess.CalledProcessError as error:
         sys.exit(f"{error}: {error.stderr.decode(errors='replace')}")

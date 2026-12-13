@@ -20,10 +20,10 @@ flowchart LR
 
 | Component | Interface and contract |
 | --- | --- |
-| Image loader | `load_elf(span)` returns a complete `Machine` or a `LoadError`. File fields use explicit little-endian reads and range arithmetic. Supports at most 128 program headers, a 16 MiB input and 64 MiB of mapped bytes including the stack. The entry must name a full aligned, executable, file-backed instruction. |
+| Image loader | `load_elf(span)` returns a complete `Machine` or a `LoadError`. File fields use explicit little-endian reads and range arithmetic. Supports at most 128 program headers, a 16 MiB input and 64 MiB of mapped bytes including the stack. The entry must name a complete aligned instruction in executable file-backed bytes. The RVC ELF flag selects halfword fetch and alignment; unflagged images retain IALIGN=32. |
 | Address space | `Memory` owns sparse, disjoint sorted regions. Permissions apply to byte ranges. A transfer can span adjacent regions if every byte is mapped with the requested permission. Reads and writes validate the entire range before copying. Ranges use exclusive ends and reject address overflow. |
 | CPU state | `Cpu` holds PC and 32 integer registers. Writes to x0 are discarded. Guest arithmetic wraps modulo 2^64 before word-result sign extension where specified. |
-| Decode and IR | `rv64::decode(word)` returns one `ir::Operation` or rejection. IR carries operands, widths, predicates and side effects without guest opcode fields. The runtime currently supplies RV64 register semantics, instruction length, address alignment, byte order and the initial Linux environment. |
+| Decode and IR | `rv64::decode(word)` returns one `ir::Operation` or rejection. IR carries operands, widths, predicates and side effects without guest opcode fields. The decoded record carries instruction length. The runtime supplies RV64 register semantics, profile-specific address alignment, byte order and the Linux test environment. |
 | Execution backends | `run(Machine&, RunOptions)` selects the interpreter, portable blocks, or opt-in native x86-64. It synchronously owns execution on the supplied machine. Callers provide exclusive access for the duration. The persistent machine state can be inspected or reused between calls. |
 | Linux adapter | `linux_call` contains RV64 Linux register and syscall conventions. Writes validate and copy into bounded output records. The CLI replays captured output to the designated descriptor after execution. |
 | Faults and limits | `RunResult` reports exit, fault, or exhausted budget, plus retired count and captured output. A fault preserves PC and the faulting instruction's destination or memory. Prior instructions remain committed. A terminating handled ECALL counts as retired. Host allocation and stream errors use host error reporting. |
@@ -34,14 +34,16 @@ flowchart LR
 
 The step backend fetches and lowers one instruction per retirement attempt. The block backend caches up to 256 entries, each containing up to 16 contiguous lowered instructions. A branch, jump, environment effect or fetch/decode fault ends a block. A discovered fault is stored as a deferred result and becomes observable only if execution reaches it with budget remaining. Each executed IR operation goes through the same checked semantic executor and trace path. Block cache storage is scoped to one call to `run`. Guest execution cannot change executable bytes because W^X is enforced and permissions are fixed.
 
-The native backend lowers a nonfaulting prefix of each block. The leaf function
-updates the register array and returns a successor PC. The dispatcher commits
-PC and retired count before continuing through the shared executor for any
-remaining operations. Trace requests and partial budgets use the shared executor.
-See the [native translation decision](docs/adr/0005-native-x86-64.md) for executable
-mapping, calling convention and fallback. Future executable-memory mutation will
-require a generation or invalidation contract before translation entries can be
-reused.
+The native backend lowers a prefix of each block. A leaf function returns
+successor PC and completed instruction count. It either completes the prefix or
+stops before a memory operation whose alignment or range guard fails. A native
+load or store uses a host backing pointer only after checking the effective
+address against the immutable permitted region sampled by the compiler. The
+dispatcher commits PC and retirement before continuing through the shared
+executor from the exact fallback instruction. Tracing uses the shared executor,
+as does a budget too small for the cached prefix. The block-exit observer
+provides read-only access after state is materialized. See the [native
+guard and mixed-width decision](docs/adr/0006-guarded-memory-rvc.md).
 
 ## Implementation boundaries
 

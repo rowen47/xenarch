@@ -78,10 +78,10 @@ def verify_reference(path):
 
 
 @contextmanager
-def reference(qemu, fixture, directory):
+def reference(qemu, fixture, directory, cpu=CPU):
     # Relative bind/connect paths keep this working in long checkout paths.
     with tempfile.TemporaryDirectory(dir=directory, prefix=".qemu-") as work, subprocess.Popen(
-        [qemu, "-cpu", CPU, "-g", "gdb.sock", fixture], cwd=work,
+        [qemu, "-cpu", cpu, "-g", "gdb.sock", fixture], cwd=work,
         stdout=subprocess.PIPE, stderr=subprocess.PIPE, env={"LC_ALL": "C"},
     ) as process:
         try:

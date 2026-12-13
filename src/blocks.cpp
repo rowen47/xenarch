@@ -38,7 +38,7 @@ void translate(Block& block, Machine& machine, std::size_t native_limit) {
         entry = fetch_instruction(machine, pc);
         ++block.size;
         if (ends_block(entry)) break;
-        pc += rv64_instruction_bytes;
+        pc += std::get<Instruction>(entry).length;
     }
     if (native_limit != 0) {
         const auto prefix = std::span(block.instructions).first(std::min(block.size, native_limit));
@@ -56,9 +56,10 @@ RunResult run_blocks(Machine& machine, const RunOptions& options) {
         ? static_cast<std::size_t>(std::min<std::uint64_t>(block_length, options.instruction_limit)) : 0;
     // Execution owns this cache. Guest stores cannot write executable regions.
     std::vector<Block> cache(cache_entries);
+    const unsigned cache_shift = machine.compressed ? 1U : 2U;
     while (result.retired < options.instruction_limit) {
         const auto key = machine.cpu.pc;
-        auto& block = cache[(key / rv64_instruction_bytes) % cache.size()];
+        auto& block = cache[(key >> cache_shift) % cache.size()];
         if (block.size == 0 || block.start != key) translate(block, machine, native_limit);
         std::size_t i{};
         if (block.native.instructions != 0 && block.native.instructions <= options.instruction_limit - result.retired) {
@@ -66,8 +67,10 @@ RunResult run_blocks(Machine& machine, const RunOptions& options) {
             const bool guard_miss = i < block.native.instructions;
             result.retired += i;
             result.native_retired += i;
-            result.native_memory_retired += static_cast<unsigned>(
-                std::popcount(block.native.memory_mask & ((std::uint32_t{1} << i) - 1)));
+            if (block.native.memory_mask != 0) {
+                result.native_memory_retired += static_cast<unsigned>(
+                    std::popcount(block.native.memory_mask & ((std::uint32_t{1} << i) - 1)));
+            }
             result.native_guard_misses += guard_miss;
             if (options.observe_native) {
                 options.observe_native(machine, {key, result.retired, result.native_retired,
