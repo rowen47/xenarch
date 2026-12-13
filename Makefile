@@ -47,3 +47,17 @@ lockstep: $(BUILD)/lockstep-probe
 
 $(BUILD)/lockstep-probe: $(CORE) $(BUILD)/tests/lockstep_probe.o
 	$(CXX) $(LDFLAGS) $^ $(LDLIBS) -o $@
+
+.PHONY: block-lockstep
+block-lockstep: $(BUILD)/lockstep-probe
+	$(PYTHON) tests/block_lockstep.py $(BUILD)/lockstep-probe $(QEMU_REFERENCE) $(BUILD)/block-lockstep
+
+.PHONY: freestanding
+freestanding: $(BUILD)/xenarch
+	$(PYTHON) tests/freestanding.py $(BUILD)/xenarch $(QEMU_REFERENCE) $(BUILD)/freestanding
+
+ACT_ARCHIVE ?= build-tools/downloads/act-3.9.1.tar.gz
+
+.PHONY: architectural
+architectural: $(BUILD)/xenarch
+	$(PYTHON) tests/architectural.py $(BUILD)/xenarch $(QEMU_REFERENCE) $(ACT_ARCHIVE) $(BUILD)/architectural

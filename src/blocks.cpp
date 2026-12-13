@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <vector>
 
 namespace xenarch::detail {
@@ -28,7 +29,7 @@ bool ends_block(const FetchResult& entry) {
 
 /// Translation can discover later faults early. Only the executor publishes a
 /// fault, after prior instructions have retired and if the budget permits it.
-void translate(Block& block, const Machine& machine, std::size_t native_limit) {
+void translate(Block& block, Machine& machine, std::size_t native_limit) {
     block.start = machine.cpu.pc;
     block.size = 0;
     block.native = {};
@@ -41,7 +42,7 @@ void translate(Block& block, const Machine& machine, std::size_t native_limit) {
     }
     if (native_limit != 0) {
         const auto prefix = std::span(block.instructions).first(std::min(block.size, native_limit));
-        block.native = compile_native(prefix, block.start);
+        block.native = NativeCode::compile(prefix, machine, block.start);
     }
 }
 
@@ -61,10 +62,17 @@ RunResult run_blocks(Machine& machine, const RunOptions& options) {
         if (block.size == 0 || block.start != key) translate(block, machine, native_limit);
         std::size_t i{};
         if (block.native.instructions != 0 && block.native.instructions <= options.instruction_limit - result.retired) {
-            block.native.execute(machine.cpu);
-            i = block.native.instructions;
+            i = block.native.execute(machine.cpu);
+            const bool guard_miss = i < block.native.instructions;
             result.retired += i;
             result.native_retired += i;
+            result.native_memory_retired += static_cast<unsigned>(
+                std::popcount(block.native.memory_mask & ((std::uint32_t{1} << i) - 1)));
+            result.native_guard_misses += guard_miss;
+            if (options.observe_native) {
+                options.observe_native(machine, {key, result.retired, result.native_retired,
+                                                 result.native_memory_retired, guard_miss});
+            }
         }
         for (; i < block.size && result.retired < options.instruction_limit; ++i) {
             if (!execute(machine, block.instructions[i], options, output_used, result)) return result;

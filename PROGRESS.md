@@ -43,3 +43,11 @@
 - Matched the 76-fixture QEMU corpus with 2,769 actual native-generated instruction steps. The three-backend suite passed 72 CLI runs and the core and sanitizer checks passed.
 - Verified native throughput of 415.03, 944.75, and 79.36 million guest instructions/s on the counting, integer-mix, and checked load/store workloads. The corresponding portable block rates were 118.20, 114.20, and 74.68 million/s.
 - The checkout with local tools, fixtures and build outputs occupies about 55 MiB. Architectural certification coverage, native guest memory operations and production isolation remain unresolved.
+
+## 7. Guarded native memory and upstream architectural coverage
+
+- Compared real multi-instruction native exits against individually stepped QEMU state before and after extending the emitter. The extended run passed 37 cases and compared 451 native exits, including 240 multi-instruction and two dynamic guard exits. It observed nine faults, 210 scratch memory changes and 808 native memory operations.
+- The native path specializes a permitted contiguous backing region and guards each effective address. A miss returns before the memory operation and resumes the checked interpreter at its precise PC and retirement count. Regression cases cover crossing adjacent regions, all-or-nothing permission failure, and misaligned access to x0.
+- The RISC-V International 3.9.1 test runner matched QEMU signatures on all 63 selected RV64I/M files under each backend. The privileged instruction-alignment test was excluded. This is adapted architectural coverage.
+- A workspace-local GCC 13.3 compiled the freestanding Dijkstra workload. All three backends and QEMU matched the heap-based Python oracle. All three Xenarch backends retired 18,133,134 instructions. Native handled 3,845,204 loads or stores.
+- The 72-run CLI regression suite passes. Final certification limits, sanitizer results, compressed support and performance comparison are tracked at sprint freeze.

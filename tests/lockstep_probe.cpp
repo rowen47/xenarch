@@ -36,12 +36,40 @@ std::uint64_t number(std::string_view input) {
     return value;
 }
 
+void outcome(const xenarch::Machine& machine, std::uint64_t address, std::size_t size,
+             const xenarch::RunResult& result) {
+    std::cout << '{';
+    state(machine, address, size);
+    std::cout << ",\"retired\":" << result.retired
+              << ",\"native_memory_retired\":" << result.native_memory_retired
+              << ",\"native_retired\":" << result.native_retired << ",\"fault\":";
+    if (result.fault) {
+        std::cout << "{\"cause\":\"" << xenarch::name(result.fault->cause)
+                  << "\",\"value\":" << result.fault->value << '}';
+    } else {
+        std::cout << "null";
+    }
+    std::cout << ",\"exit\":";
+    if (result.stop == xenarch::Stop::exited) std::cout << unsigned{result.exit_status};
+    else std::cout << "null";
+    std::cout << ",\"output\":[";
+    bool first = true;
+    for (const auto& output : result.output) {
+        if (!first) std::cout << ',';
+        first = false;
+        std::cout << '[' << output.descriptor << ',';
+        hex_bytes(output.bytes);
+        std::cout << ']';
+    }
+    std::cout << "]}\n";
+}
+
 int probe(int argc, char** argv) {
     if (argc != 6) throw std::runtime_error("usage: lockstep-probe ELF address size steps backend");
     const std::string_view mode(argv[5]);
     xenarch::Backend backend{};
     if (mode == "native") backend = xenarch::Backend::native;
-    else if (mode != "interpreter") throw std::runtime_error("unknown probe backend");
+    else if (mode != "interpreter" && mode != "native-blocks") throw std::runtime_error("unknown probe backend");
     const auto address = number(argv[2]);
     const auto size = number(argv[3]);
     const auto steps = number(argv[4]);
@@ -59,31 +87,25 @@ int probe(int argc, char** argv) {
     state(machine, address, size);
     std::cout << "}\n";
 
+    if (mode == "native-blocks") {
+        const auto result = xenarch::run(machine, {
+            .instruction_limit = steps, .backend = xenarch::Backend::native,
+            .observe_native = [&](const xenarch::Machine& current, const xenarch::NativeBlockExit& exit) {
+                std::cout << '{';
+                state(current, address, size);
+                std::cout << ",\"start_pc\":" << exit.start_pc << ",\"retired\":" << exit.retired
+                          << ",\"native_retired\":" << exit.native_retired
+                          << ",\"native_memory_retired\":" << exit.native_memory_retired
+                          << ",\"guard_miss\":" << (exit.guard_miss ? "true" : "false") << "}\n";
+            },
+        });
+        outcome(machine, address, size, result);
+        return 0;
+    }
+
     for (std::uint64_t i = 0; i < steps; ++i) {
         const auto result = xenarch::run(machine, {.instruction_limit = 1, .backend = backend});
-        std::cout << '{';
-        state(machine, address, size);
-        std::cout << ",\"retired\":" << result.retired
-                  << ",\"native_retired\":" << result.native_retired << ",\"fault\":";
-        if (result.fault) {
-            std::cout << "{\"cause\":\"" << xenarch::name(result.fault->cause)
-                      << "\",\"value\":" << result.fault->value << '}';
-        } else {
-            std::cout << "null";
-        }
-        std::cout << ",\"exit\":";
-        if (result.stop == xenarch::Stop::exited) std::cout << unsigned{result.exit_status};
-        else std::cout << "null";
-        std::cout << ",\"output\":[";
-        bool first = true;
-        for (const auto& output : result.output) {
-            if (!first) std::cout << ',';
-            first = false;
-            std::cout << '[' << output.descriptor << ',';
-            hex_bytes(output.bytes);
-            std::cout << ']';
-        }
-        std::cout << "]}\n";
+        outcome(machine, address, size, result);
         if (result.stop != xenarch::Stop::instruction_limit) break;
     }
     return 0;

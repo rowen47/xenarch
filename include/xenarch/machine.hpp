@@ -4,6 +4,7 @@
 #include "xenarch/memory.hpp"
 
 #include <array>
+#include <functional>
 #include <iosfwd>
 #include <optional>
 
@@ -47,18 +48,30 @@ struct RunResult {
     std::optional<Fault> fault;
     std::uint8_t exit_status{};
     std::vector<Output> output;
-    std::uint64_t native_retired{}; ///< Instructions executed as generated host code.
+    std::uint64_t native_retired{}; ///< Instructions handled by generated host code.
+    std::uint64_t native_memory_retired{};
+    std::uint64_t native_guard_misses{};
 };
 
 enum class Backend { interpreter, blocks, native };
 
 inline constexpr std::size_t default_output_limit = 64U * 1024U;
 
+struct NativeBlockExit {
+    std::uint64_t start_pc;
+    std::uint64_t retired;
+    std::uint64_t native_retired;
+    std::uint64_t native_memory_retired;
+    bool guard_miss;
+};
+
 struct RunOptions {
     std::uint64_t instruction_limit{1'000'000};
     std::size_t output_limit{default_output_limit};
     std::ostream* trace{}; // One record per attempted instruction.
     Backend backend{Backend::interpreter};
+    // Synchronous, read-only observation after materializing each native exit.
+    std::function<void(const Machine&, const NativeBlockExit&)> observe_native{};
 };
 
 /// Run synchronously. On faults, PC identifies the faulting instruction and

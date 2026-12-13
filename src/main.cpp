@@ -108,7 +108,9 @@ int main_run(int argc, char** argv) {
     if (stats) {
         std::cerr << "retired=" << result.retired << '\n';
         if (options.backend == xenarch::Backend::native) {
-            std::cerr << "native-retired=" << result.native_retired << '\n';
+            std::cerr << "native-retired=" << result.native_retired << '\n'
+                      << "native-memory-retired=" << result.native_memory_retired << '\n'
+                      << "native-guard-misses=" << result.native_guard_misses << '\n';
         }
     }
     switch (result.stop) {

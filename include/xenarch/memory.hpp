@@ -8,6 +8,8 @@
 
 namespace xenarch {
 
+namespace detail { struct NativeCode; }
+
 enum class Access : unsigned { read = 1, write = 2, execute = 4 };
 
 /// Disjoint, zero-filled regions. Multi-region accesses require permission over
@@ -27,6 +29,7 @@ public:
     bool fetch(std::uint64_t address, std::span<std::uint8_t> destination) const;
 
 private:
+    friend struct detail::NativeCode;
     struct Region {
         std::vector<std::uint8_t> bytes;
         unsigned permissions;

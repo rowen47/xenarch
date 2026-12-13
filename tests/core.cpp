@@ -213,6 +213,43 @@ void memory() {
     fault_is(run_selected(store), Cause::store_access, base);
 }
 
+void native_memory_guards() {
+    constexpr std::uint64_t address = 0x30000;
+    for (const auto permissions : {r, r | w}) {
+        auto machine = program({imm(0x13, 0, 8, 1), reg(0x23, 3, 0, 0)});
+        check(machine.memory.map(address, 12, r | w));
+        check(machine.memory.map(address + 12, 12, permissions));
+        machine.cpu.set_reg(1, address);
+        machine.cpu.set_reg(2, 0xffffaa55'12345678ULL);
+        const auto result = run_selected(machine, {.instruction_limit = 2});
+        std::array<std::uint8_t, 8> bytes{};
+        check(machine.memory.read(address + 8, bytes));
+        if (permissions == r) {
+            fault_is(result, Cause::store_access, address + 8);
+            check(result.retired == 1 && machine.cpu.pc == base + 4 && little_endian(bytes) == 0);
+        } else {
+            check(result.retired == 2 && machine.cpu.pc == base + 8 &&
+                  little_endian(bytes) == machine.cpu.reg(2));
+        }
+#if defined(__linux__) && defined(__x86_64__)
+        if (backend == Backend::native) {
+            check(result.native_retired == 1 && result.native_memory_retired == 0 &&
+                  result.native_guard_misses == 1);
+        }
+#endif
+    }
+
+    auto misaligned = program({imm(0x13, 0, 1, 1), imm(0x03, 3, 0, 0)});
+    check(misaligned.memory.map(address, 16, r));
+    misaligned.cpu.set_reg(1, address);
+    const auto result = run_selected(misaligned, {.instruction_limit = 2});
+    fault_is(result, Cause::load_misaligned, address + 1);
+    check(result.retired == 1 && misaligned.cpu.pc == base + 4 && misaligned.cpu.reg(0) == 0);
+#if defined(__linux__) && defined(__x86_64__)
+    if (backend == Backend::native) check(result.native_guard_misses == 1);
+#endif
+}
+
 void control_flow() {
     constexpr std::array<unsigned, 6> f3s{0, 1, 4, 5, 6, 7};
     constexpr std::array<bool, 6> is_taken{false, true, true, false, false, true};
@@ -405,6 +442,7 @@ int main(int argc, char** argv) {
     arithmetic();
     multiplication_division();
     memory();
+    native_memory_guards();
     control_flow();
     faults_and_limits();
     executable_validation();

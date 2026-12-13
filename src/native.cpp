@@ -3,6 +3,7 @@
 #if defined(__linux__) && defined(__x86_64__)
 #include <bit>
 #include <cstring>
+#include <iterator>
 #include <sys/mman.h>
 
 namespace xenarch::detail {
@@ -10,8 +11,20 @@ namespace {
 
 using namespace ir;
 
+struct Window {
+    std::uint64_t guest_base;
+    std::size_t size;
+    std::uint8_t* host_base;
+};
+
+// System V returns this pair of INTEGER-class eightbytes in RAX and RDX.
+struct Exit {
+    std::uint64_t pc;
+    std::uint64_t retired;
+};
+
 // SysV AMD64 leaf function. RDI points to the guest register bank. Only
-// RAX, RCX, RDX and flags are clobbered. RAX returns the successor guest PC.
+// RAX, RCX, RDX and flags are clobbered. Returns the materialized exit.
 class Emitter {
 public:
     std::vector<std::uint8_t> bytes{0xf3, 0x0f, 0x1e, 0xfa}; // ENDBR64 for CET.
@@ -48,13 +61,86 @@ public:
         return false;
     }
 
-    void finish(std::uint64_t fallthrough) {
+    void load(const Load& op, Window window, std::uint64_t pc, std::size_t index) {
+        checked_address(op.base, op.offset, op.bytes, window, pc, index);
+        // mov/movsx/movzx from [rcx+rax] into the guest result register.
+        switch (op.bytes) {
+        case 1:
+            if (op.sign) emit({0x48, 0x0f, 0xbe, 0x04, 0x01});
+            else emit({0x0f, 0xb6, 0x04, 0x01});
+            break;
+        case 2:
+            if (op.sign) emit({0x48, 0x0f, 0xbf, 0x04, 0x01});
+            else emit({0x0f, 0xb7, 0x04, 0x01});
+            break;
+        case 4:
+            if (op.sign) emit({0x48, 0x63, 0x04, 0x01});
+            else emit({0x8b, 0x04, 0x01});
+            break;
+        case 8:
+            emit({0x48, 0x8b, 0x04, 0x01});
+            break;
+        }
+        if (op.destination.index != 0) store(op.destination);
+    }
+
+    void store_memory(const Store& op, Window window, std::uint64_t pc, std::size_t index) {
+        checked_address(op.base, op.offset, op.bytes, window, pc, index);
+        operand(2, op.source);
+        // mov [rcx+rax],dl/dx/edx/rdx.
+        if (op.bytes == 2) emit({0x66});
+        if (op.bytes == 8) emit({0x48});
+        emit({op.bytes == 1 ? std::uint8_t{0x88} : std::uint8_t{0x89}, 0x14, 0x01});
+    }
+
+    void finish(std::uint64_t fallthrough, std::size_t count) {
         if (!terminal_) constant(0, fallthrough);
-        emit({0xc3});
+        return_count(count);
+        for (const auto& guard : guards_) {
+            // The guard targets the next stub in this same bounded buffer.
+            const auto displacement = bytes.size() - (guard.relocation + 4);
+            for (unsigned i = 0; i < 4; ++i) {
+                bytes[guard.relocation + i] = static_cast<std::uint8_t>(displacement >> (8 * i));
+            }
+            constant(0, guard.pc);
+            return_count(guard.index);
+        }
     }
 
 private:
+    struct Guard { std::size_t relocation; std::uint64_t pc; std::size_t index; };
+    std::vector<Guard> guards_;
     bool terminal_{};
+
+    void return_count(std::size_t count) {
+        constant(2, count);
+        emit({0xc3});
+    }
+
+    void guard(std::uint8_t condition, std::uint64_t pc, std::size_t index) {
+        emit({0x0f, condition}); // jcc rel32
+        guards_.push_back({bytes.size(), pc, index});
+        little(0, 4);
+    }
+
+    void checked_address(Reg base, std::uint64_t offset, std::uint8_t width,
+                         Window window, std::uint64_t pc, std::size_t index) {
+        operand(0, base);
+        if (offset != 0) {
+            constant(1, offset);
+            emit({0x48, 0x01, 0xc8}); // add rax,rcx (guest wraparound)
+        }
+        if (width > 1) {
+            emit({0xa8, static_cast<std::uint8_t>(width - 1)}); // test al,alignment mask
+            guard(0x85, pc, index);
+        }
+        constant(1, window.guest_base);
+        emit({0x48, 0x29, 0xc8}); // sub rax,rcx
+        constant(1, window.size - width);
+        emit({0x48, 0x39, 0xc8}); // cmp rax,rcx
+        guard(0x87, pc, index); // ja, unsigned bounds check
+        constant(1, reinterpret_cast<std::uintptr_t>(window.host_base));
+    }
 
     void emit(std::initializer_list<std::uint8_t> encoding) {
         bytes.insert(bytes.end(), encoding);
@@ -134,30 +220,63 @@ void NativeCode::Release::operator()(void* mapping) const noexcept {
     munmap(mapping, length);
 }
 
-void NativeCode::execute(Cpu& cpu) const {
-    using Entry = std::uint64_t (*)(std::uint64_t*);
+std::size_t NativeCode::execute(Cpu& cpu) const {
+    using Entry = Exit (*)(std::uint64_t*);
     const auto entry = std::bit_cast<Entry>(mapping.get());
-    cpu.pc = entry(cpu.registers_.data());
+    const auto exit = entry(cpu.registers_.data());
+    cpu.pc = exit.pc;
+    return static_cast<std::size_t>(exit.retired);
 }
 
-NativeCode compile_native(std::span<const FetchResult> block, std::uint64_t pc) {
+NativeCode NativeCode::compile(std::span<const FetchResult> block, Machine& machine,
+                               std::uint64_t pc) {
+    // Sample a permitted contiguous region. Its address, rights and backing
+    // storage stay fixed throughout this run. Generated guards recheck the
+    // actual effective address before entering it.
+    const auto select = [&](Reg base, std::uint64_t offset, std::uint8_t width,
+                            Access access) -> std::optional<Window> {
+        const auto address = machine.cpu.reg(base.index) + offset;
+        auto& regions = machine.memory.regions_;
+        auto region = regions.upper_bound(address);
+        if (region == regions.begin()) return {};
+        --region;
+        const auto guest_base = region->first;
+        auto& backing = region->second.bytes;
+        if ((region->second.permissions & static_cast<unsigned>(access)) == 0 ||
+            width > backing.size() || address - guest_base > backing.size() - width) return {};
+        return Window{guest_base, backing.size(), backing.data()};
+    };
     Emitter emitter;
     std::size_t count{};
+    std::uint32_t memory_mask{};
     for (const auto& entry : block) {
         const auto* instruction = std::get_if<Instruction>(&entry);
-        if (!instruction || !emitter.lower(instruction->operation, pc)) break;
+        if (!instruction) break;
+        if (const auto* load = std::get_if<Load>(&instruction->operation)) {
+            const auto window = select(load->base, load->offset, load->bytes, Access::read);
+            if (!window) break;
+            emitter.load(*load, *window, pc, count);
+            memory_mask |= std::uint32_t{1} << count;
+        } else if (const auto* store = std::get_if<Store>(&instruction->operation)) {
+            const auto window = select(store->base, store->offset, store->bytes, Access::write);
+            if (!window) break;
+            emitter.store_memory(*store, *window, pc, count);
+            memory_mask |= std::uint32_t{1} << count;
+        } else if (!emitter.lower(instruction->operation, pc)) {
+            break;
+        }
         ++count;
         pc += rv64_instruction_bytes;
     }
     if (count == 0) return {};
-    emitter.finish(pc);
+    emitter.finish(pc, count);
     const auto length = emitter.bytes.size();
     void* raw = mmap(nullptr, length, PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
     if (raw == MAP_FAILED) return {};
     std::unique_ptr<void, NativeCode::Release> mapping(raw, {length});
     std::memcpy(raw, emitter.bytes.data(), length);
     if (mprotect(raw, length, PROT_READ | PROT_EXEC) != 0) return {};
-    return {std::move(mapping), count};
+    return {std::move(mapping), count, memory_mask};
 }
 
 }
@@ -167,8 +286,8 @@ NativeCode compile_native(std::span<const FetchResult> block, std::uint64_t pc) 
 namespace xenarch::detail {
 
 void NativeCode::Release::operator()(void*) const noexcept {}
-void NativeCode::execute(Cpu&) const {}
-NativeCode compile_native(std::span<const FetchResult>, std::uint64_t) { return {}; }
+std::size_t NativeCode::execute(Cpu&) const { return 0; }
+NativeCode NativeCode::compile(std::span<const FetchResult>, Machine&, std::uint64_t) { return {}; }
 
 }
 

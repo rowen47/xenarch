@@ -182,7 +182,7 @@ def run_suite(executable, output_dir):
                 assert len(counts) == 1
                 if "--trace" in options:
                     assert counts[0] == b"native-retired=0\n"
-                stderr_output = b"".join(line for line in lines if line not in counts)
+                stderr_output = b"".join(line for line in lines if not line.startswith(b"native-"))
             assert (alternate.returncode, alternate.stdout, stderr_output) == (
                 result.returncode, result.stdout, result.stderr), (name, backend, alternate.stderr)
         cases += 3
