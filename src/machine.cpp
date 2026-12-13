@@ -203,6 +203,20 @@ std::uint64_t extend_load(std::uint64_t value, unsigned bytes) {
     }
 }
 
+std::uint64_t bit_transform(const BitTransform& op, std::uint64_t value) {
+    const bool narrow = is_32_bit(op.width);
+    if (op.kind == BitTransformKind::count_leading_zero) {
+        return static_cast<std::uint64_t>(narrow ? std::countl_zero(static_cast<std::uint32_t>(value)) :
+                                                  std::countl_zero(value));
+    }
+    std::uint64_t reversed{};
+    for (unsigned i = 0; i < (narrow ? 32U : 64U); ++i) {
+        reversed = (reversed << 1) | (value & 1);
+        value >>= 1;
+    }
+    return reversed;
+}
+
 std::optional<Fault> target_fault(std::uint64_t target, unsigned alignment) {
     if (target % alignment != 0) return Fault{Cause::instruction_misaligned, target};
     return {};
@@ -333,10 +347,69 @@ std::optional<Fault> apply(Machine& machine, const Instruction& instruction, uns
         } else if constexpr (std::is_same_v<T, ThreadPointer>) {
             if (op.write) cpu.thread_pointer = cpu.reg(op.reg.index);
             else cpu.set_reg(op.reg.index, cpu.thread_pointer);
+        } else if constexpr (std::is_same_v<T, BitTransform>) {
+            cpu.set_reg(op.destination.index, bit_transform(op, cpu.reg(op.source.index)));
+        } else if constexpr (std::is_same_v<T, ExtractPair>) {
+            const auto bits = is_32_bit(op.width) ? 32U : 64U;
+            const auto low = cpu.reg(op.low.index) & low_mask(bits);
+            const auto high = cpu.reg(op.high.index);
+            const auto value = op.offset == 0 ? low : (low >> op.offset) | (high << (bits - op.offset));
+            cpu.set_reg(op.destination.index, writeback(value, op.width));
+        } else if constexpr (std::is_same_v<T, FlagCompare>) {
+            if (matches_flags(op.condition, cpu.nzcv)) {
+                const auto lhs = cpu.reg(op.left.index);
+                const auto rhs = operand(cpu, op.right);
+                const auto value = op.flags == FlagWrite::subtract ? lhs - rhs : lhs + rhs;
+                cpu.nzcv = flags(op.flags, lhs, rhs, value, op.width);
+            } else {
+                cpu.nzcv = op.otherwise;
+            }
+        } else if constexpr (std::is_same_v<T, VectorTransfer>) {
+            const auto [address, updated] = resolve_address(cpu, op.base, op.offset, op.address);
+            auto& vector = cpu.vectors[op.vector];
+            if (auto invalid = data_alignment(cpu, op.base, op.address, address, op.bytes, op.load)) return invalid;
+            if (op.load) {
+                std::array<std::uint8_t, 16> value{};
+                if (!machine.memory.read(address, std::span(value).first(op.bytes))) return Fault{Cause::load_access, address};
+                vector = value;
+            } else if (!machine.memory.write(address, std::span(vector).first(op.bytes))) {
+                return Fault{Cause::store_access, address};
+            }
+            if (op.address.update != AddressUpdate::none) cpu.set_reg(op.base.index, updated);
+        } else if constexpr (std::is_same_v<T, Exclusive>) {
+            const auto address = cpu.reg(op.base.index);
+            auto& memory = machine.memory;
+            const auto cause = op.load ? Cause::load_misaligned : Cause::store_misaligned;
+            if (address % op.base_alignment != 0) return Fault{cause, address};
+            const auto matched = !op.load && memory.matches_reservation(address, op.bytes);
+            if (!op.load && op.check_store_on_match_only && !matched) {
+                memory.clear_reservation();
+                cpu.set_reg(op.result.index, 1);
+                return {};
+            }
+            if (auto invalid = data_alignment(cpu, op.base, {}, address, op.bytes, op.load)) return invalid;
+            std::array<std::uint8_t, 8> buffer{};
+            const auto bytes = std::span(buffer).first(op.bytes);
+            if (op.load) {
+                if (!memory.read(address, bytes)) return Fault{Cause::load_access, address};
+                memory.reserve(address, op.bytes);
+                const auto value = little_endian(bytes);
+                cpu.set_reg(op.result.index, op.sign_word ? sign_extend<32>(value) : value);
+            } else {
+                if (!memory.allows(address, op.bytes, Access::write)) return Fault{Cause::store_access, address};
+                memory.clear_reservation();
+                if (matched) {
+                    put_bytes(bytes, cpu.reg(op.data.index));
+                    memory.write(address, bytes);
+                }
+                cpu.set_reg(op.result.index, matched ? 0 : 1);
+            }
         } else if constexpr (std::is_same_v<T, Effect>) {
             switch (op) {
             case Effect::fence: break;
+            case Effect::clear_exclusive: machine.memory.clear_reservation(); break;
             case Effect::environment_call:
+                machine.memory.clear_reservation();
                 return linux_call(machine, options.output_limit, output_used, result);
             case Effect::breakpoint: return Fault{Cause::breakpoint, cpu.pc};
             }

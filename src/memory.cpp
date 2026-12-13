@@ -28,6 +28,7 @@ bool Memory::map(std::uint64_t base, std::uint64_t size, unsigned permissions,
     regions_.emplace_hint(next, base, std::move(region));
     used_ += static_cast<std::size_t>(size);
     ++mapping_generation_;
+    clear_reservation();
     return true;
 }
 
@@ -47,6 +48,7 @@ bool Memory::resize_data(std::uint64_t base, std::uint64_t size) {
     else region->second.bytes.resize(static_cast<std::size_t>(size));
     used_ = used_ - prior_size + static_cast<std::size_t>(size);
     ++mapping_generation_;
+    clear_reservation();
     return true;
 }
 
@@ -101,6 +103,8 @@ bool Memory::write(std::uint64_t address, std::span<const std::uint8_t> source) 
     if (!allows(address, source.size(), Access::write)) {
         return false;
     }
+    if (has_reservation() && !source.empty() && address < reservation_.address + reservation_.width &&
+        reservation_.address < address + source.size()) clear_reservation();
     while (!source.empty()) {
         auto region = std::prev(regions_.upper_bound(address));
         const std::span<std::uint8_t> bytes(region->second.bytes);

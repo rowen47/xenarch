@@ -106,6 +106,14 @@ constexpr bool matches_flags(FlagCondition condition, std::uint8_t nzcv) {
 }
 
 struct FlagBranch { FlagCondition condition; std::uint64_t offset; };
+struct FlagCompare {
+    Operand right;
+    Reg left;
+    FlagCondition condition;
+    FlagWrite flags;
+    ResultWidth width;
+    std::uint8_t otherwise;
+};
 struct TestBranch { Reg source; std::uint64_t mask, offset; bool nonzero; };
 enum class SelectElse { unchanged, increment, invert, negate };
 struct Select { Reg destination, yes, no; FlagCondition condition; SelectElse otherwise; ResultWidth width; };
@@ -117,8 +125,27 @@ struct Jump {
     bool fault_on_target{true};
 };
 struct ThreadPointer { Reg reg; bool write; };
-enum class Effect { fence, environment_call, breakpoint };
+enum class BitTransformKind : std::uint8_t { reverse, count_leading_zero };
+struct BitTransform { Reg destination, source; ResultWidth width; BitTransformKind kind; };
+struct ExtractPair { Reg destination, high, low; std::uint8_t offset; ResultWidth width; };
+struct VectorTransfer {
+    Reg base;
+    std::uint64_t offset;
+    AddressForm address;
+    std::uint8_t vector;
+    std::uint8_t bytes;
+    bool load;
+};
+struct Exclusive {
+    Reg result, base, data;
+    std::uint8_t bytes;
+    bool load, sign_word;
+    std::uint8_t base_alignment{1};
+    bool check_store_on_match_only{};
+};
+enum class Effect { fence, environment_call, breakpoint, clear_exclusive };
 using Operation = std::variant<Integer, ProductQuotient, MultiplyAdd, Insert, BitField, PcRelative,
-                               Load, Store, Pair, Branch, FlagBranch, TestBranch, Select, Jump, ThreadPointer, Effect>;
+                               Load, Store, Pair, Branch, FlagBranch, TestBranch, Select, Jump, ThreadPointer,
+                               BitTransform, VectorTransfer, Exclusive, FlagCompare, ExtractPair, Effect>;
 
 }

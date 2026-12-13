@@ -86,6 +86,14 @@ std::optional<ir::Operation> decode(std::uint32_t bits) {
         if (funct3 > 3) return {};
         return Store{rs2, rs1, sign_extend<12>(((bits >> 25) << 5) | rd.index),
                      static_cast<std::uint8_t>(1U << funct3)};
+    case 0x2f: {
+        if (funct3 != 2 && funct3 != 3) return {};
+        const auto operation = bits >> 27;
+        const auto size = static_cast<std::uint8_t>(1U << funct3);
+        if (operation == 2 && rs2.index == 0) return Exclusive{rd, rs1, rs2, size, true, size == 4};
+        if (operation == 3) return Exclusive{rd, rs1, rs2, size, false, false};
+        return {};
+    }
     case 0x63: {
         constexpr std::array conditions{
             Condition::equal, Condition::unequal, Condition::less, Condition::greater_equal,

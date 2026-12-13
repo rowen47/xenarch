@@ -45,14 +45,14 @@ def build_runtime(directory, musl, arch, compiler_dir, binutils_dir, flags):
     run(["make", "-j4", "lib/libc.a", "obj/crt/crt1.o", "obj/crt/crti.o", "obj/crt/crtn.o"], "libc.log")
 
     def build(name, inputs, compiler_runtime=None, scalar_memory=True):
-        scalar = []
         inputs = list(inputs)
+        scalar_inputs = []
         if arch == "aarch64" and scalar_memory:
             # Use musl's own C implementations in place of its SIMD assembly.
-            inputs.extend(musl / "src/string" / file for file in ("memcpy.c", "memset.c"))
-            scalar = ["-mgeneral-regs-only"]
+            scalar_inputs = [musl / "src/string" / file for file in ("memcpy.c", "memset.c")]
         objects = []
-        for source in inputs:
+        for source in inputs + scalar_inputs:
+            scalar = ["-mgeneral-regs-only"] if source in scalar_inputs else []
             obj = name + "-" + source.with_suffix(".o").name
             run([gcc, cross_bin, "-O2", "-ffreestanding", "-fno-pie", "-fno-stack-protector",
                  "-fno-tree-loop-distribute-patterns", "-fno-tree-vectorize", *scalar, *flags, "-nostdinc",

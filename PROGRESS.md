@@ -169,3 +169,19 @@
   initialize the thread pointer and zero-filled tail.
 - Malformed template regressions and both cross-built TLS fixtures passed.
   The next tests use the stock sbase diagnostics and allocation paths.
+
+## v0.2 standard musl utility paths
+
+- The static TLS checkpoint `de88e6f` passed hosted CI.
+- Original sbase 0.1 cat, cksum, wc and lexical sort matched pinned QEMU on
+  both targets and all backends. The musl probe passed calloc, realloc,
+  free and formatted integer input and output. AArch64 uses generic musl
+  memory routines and supports D/Q ABI transfers.
+- Added checked vectored I/O, virtual descriptor seek and close, the
+  nonterminal ioctl result, RV64 Zalrsc, and AArch64 W/X exclusives,
+  conditional comparisons, RBIT, CLZ and EXTR.
+- Optimized and sanitizer regressions and the independent reservation
+  fixtures passed. AArch64 lockstep passed 44 cases, and RV64 passed 76
+  instruction comparisons, 41 native block comparisons and 95 signatures.
+- AArch64 sort -n stops at the compiler runtime's BTI hint. BusyBox
+  allocator startup uses a fixed PROT_NONE guard in its own heap.

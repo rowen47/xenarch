@@ -504,6 +504,7 @@ void process_syscalls(GuestProfile profile, std::uint32_t instruction) {
     const std::array<std::uint8_t, 7> path{'s', 'a', 'm', 'p', 'l', 'e', 0};
     check(machine.memory.write(buffer, path));
     const auto abi = frontend(profile).linux_registers;
+    std::vector<Output> captured;
     const auto call = [&](std::uint64_t syscall, std::initializer_list<std::uint64_t> arguments) {
         constexpr auto minus_one = std::uint64_t{0} - 1;
         check(arguments.size() <= 6);
@@ -513,8 +514,9 @@ void process_syscalls(GuestProfile profile, std::uint32_t instruction) {
         for (auto value : arguments) machine.cpu.set_reg(registers[i++], value);
         machine.cpu.set_reg(abi.syscall_number, syscall);
         machine.cpu.pc = base;
-        const auto result = run_selected(machine, {.instruction_limit = 1});
+        auto result = run_selected(machine, {.instruction_limit = 1});
         check(result.retired == 1 && result.stop == Stop::instruction_limit);
+        captured = std::move(result.output);
         return machine.cpu.reg(abi.result);
     };
     const auto err = [](unsigned code) { return std::uint64_t{0} - code; };
@@ -529,6 +531,32 @@ void process_syscalls(GuestProfile profile, std::uint32_t instruction) {
     check(call(63, {3, buffer + 16, 5}) == 3 && call(63, {3, ones, 5}) == 0);
     check(call(57, {3}) == 0 && call(57, {3}) == err(EBADF) && call(63, {3, buffer, 1}) == err(EBADF));
     check(call(56, {cwd, buffer, 0}) == 3 && call(63, {0, buffer, 1}) == 0);
+    const auto vector_address = buffer + 4096;
+    check(machine.memory.map(vector_address, 64, r | w));
+    std::array<std::uint8_t, 32> iov{};
+    put(iov, 0, 8, buffer + 16);
+    put(iov, 8, 8, 2);
+    put(iov, 16, 8, buffer + 31);
+    put(iov, 24, 8, 3);
+    check(machine.memory.write(vector_address, iov));
+    check(call(65, {3, vector_address, 2}) == err(EFAULT));
+    check(call(65, {3, vector_address, 65}) == err(EINVAL));
+    put(iov, 16, 8, buffer + 24);
+    check(machine.memory.write(vector_address, iov));
+    check(call(65, {3, vector_address, 2}) == 5);
+    check(guest_word(machine.memory, buffer + 16) % 65536 == 0x0201);
+    check(guest_word(machine.memory, buffer + 24) == 0x050403);
+    check(call(66, {1, vector_address, 2}) == 5 && captured == std::vector<Output>{{1, {1, 2, 3, 4, 5}}});
+    put(iov, 16, 8, ones);
+    check(machine.memory.write(vector_address, iov));
+    check(call(66, {1, vector_address, 2}) == err(EFAULT) && captured.empty());
+    check(call(62, {3, std::uint64_t{0} - 3, 2}) == 2 && call(63, {3, buffer + 16, 1}) == 1);
+    check(guest_word(machine.memory, buffer + 16) % 256 == 3);
+    check(call(62, {3, 1000, 0}) == 1000 && call(63, {3, ones, 1}) == 0);
+    check(call(62, {3, ones, 0}) == err(EINVAL) && call(62, {1, 0, 1}) == err(ESPIPE));
+    check(call(29, {1, 0x5413, ones}) == err(ENOTTY));
+    check(call(57, {1}) == 0 && call(66, {1, vector_address, 2}) == err(EBADF) &&
+          call(29, {1, 0x5413, ones}) == err(EBADF));
 
     check(call(214, {0}) == heap && !machine.memory.allows(heap, 1, Access::read));
     check(call(214, {heap + 4100}) == heap + 4100 && guest_word(machine.memory, heap + 4096) == 0);
@@ -547,6 +575,28 @@ void process_syscalls(GuestProfile profile, std::uint32_t instruction) {
     check(call(215, {mapping, 4097}) == 0 && !machine.memory.allows(mapping, 1, Access::read));
     const auto readonly = call(222, {0, 4096, 1, 0x22, ones, 0});
     check(guest_word(machine.memory, readonly) == 0 && !machine.memory.write(readonly, path));
+}
+
+void reservation_boundaries() {
+    constexpr auto data = base + 0x4000;
+    const auto lr = reg(0x2f, 2, 8, 5, 1, 0);
+    const auto sc = reg(0x2f, 2, 12, 6, 1, 7);
+    auto machine = program({lr, jump(0, 4), reg(0x23, 2, 0, 0, 1, 7), sc});
+    check(machine.memory.map(data, 8, r | w));
+    machine.cpu.set_reg(1, data);
+    machine.cpu.set_reg(7, 77);
+    const auto result = run_selected(machine, {.instruction_limit = 4});
+    check(result.retired == 4 && machine.cpu.reg(6) == 1 && guest_word(machine.memory, data) == 77 &&
+          !machine.memory.has_reservation());
+
+    auto denied = program({lr, sc});
+    check(denied.memory.map(data, 4, r));
+    denied.cpu.set_reg(1, data);
+    denied.cpu.set_reg(6, 123);
+    const auto fault = run_selected(denied, {.instruction_limit = 2});
+    fault_is(fault, Cause::store_access, data);
+    check(fault.retired == 1 && denied.cpu.pc == base + 4 && denied.cpu.reg(6) == 123);
+    check(!rv64::decode(reg(0x2f, 2, 8, 5, 1, 7))); // LR requires rs2=x0.
 }
 
 void native_mapping_change() {
@@ -718,6 +768,7 @@ int main(int argc, char** argv) {
     process_syscalls(GuestProfile::rv64im, 0x73);
     process_syscalls(GuestProfile::aarch64, 0xd4000001);
     native_mapping_change();
+    reservation_boundaries();
     compressed_instructions();
     shared_cache_profiles();
     aarch64_memory_boundaries();

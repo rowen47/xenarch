@@ -20,6 +20,7 @@ public:
     std::uint64_t pc{};
     std::uint64_t thread_pointer{};
     std::uint8_t nzcv{}; // N, Z, C, V in the low four bits.
+    std::array<std::array<std::uint8_t, 16>, 32> vectors{};
 
     /// Out-of-range indices throw as host API errors. Writes to x0 are ignored.
     std::uint64_t reg(std::uint8_t index) const { return registers_.at(index); }

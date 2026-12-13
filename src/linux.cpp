@@ -1,4 +1,5 @@
 #include "execution.hpp"
+#include "xenarch/bits.hpp"
 
 #include <algorithm>
 #include <cerrno>
@@ -12,6 +13,28 @@ constexpr std::uint64_t error(unsigned code) { return std::uint64_t{0} - code; }
 constexpr unsigned data_permissions = static_cast<unsigned>(Access::read) | static_cast<unsigned>(Access::write);
 constexpr std::uint64_t heap_limit = 1024U * 1024U;
 constexpr std::uint64_t mapping_limit = 0x0000400001000000ULL;
+constexpr std::size_t max_io_vectors = 64;
+
+struct IoSlice { std::uint64_t address, length; };
+
+std::optional<std::vector<IoSlice>> io_vectors(const Memory& memory,
+                                             std::uint64_t address, std::uint64_t count) {
+    if (!memory.allows(address, 16 * count, Access::read)) return {};
+    std::vector<IoSlice> slices;
+    slices.reserve(count);
+    for (std::size_t i = 0; i < count; ++i) {
+        std::array<std::uint8_t, 16> data;
+        if (!memory.read(address + i * data.size(), data)) return {};
+        slices.push_back({little_endian(std::span(data).first<8>()),
+                          little_endian(std::span(data).last<8>())});
+    }
+    return slices;
+}
+
+bool is_open(const LinuxProcess& process, std::uint64_t fd) {
+    if (fd < 3) return process.standard_open[fd];
+    return fd - 3 < process.descriptors.size() && process.descriptors[fd - 3].has_value();
+}
 
 std::uint64_t page_round(std::uint64_t size) {
     return (size + guest_page_size - 1) & ~(guest_page_size - 1);
@@ -57,22 +80,47 @@ std::uint64_t open_input(const Machine& machine, LinuxProcess& process, std::uin
 }
 
 std::uint64_t read_input(Memory& memory, LinuxProcess& process, std::uint64_t fd,
-                         std::uint64_t address, std::uint64_t count) {
+                         std::span<const IoSlice> slices) {
+    if (!is_open(process, fd) || fd == 1 || fd == 2) return error(EBADF);
     if (fd == 0) return 0; // No implicit host standard input.
-    if (fd < 3 || fd - 3 >= process.descriptors.size()) return error(EBADF);
-    auto& descriptor = process.descriptors[fd - 3];
-    if (!descriptor) return error(EBADF);
-    const auto& bytes = process.files[descriptor->file].bytes;
-    const auto size = std::min<std::uint64_t>(count, bytes.size() - descriptor->offset);
-    if (size == 0) return 0;
-    if (!memory.write(address, std::span(bytes).subspan(descriptor->offset, size))) return error(EFAULT);
-    descriptor->offset += static_cast<std::size_t>(size);
-    return size;
+    auto& descriptor = *process.descriptors[fd - 3];
+    const auto& bytes = process.files[descriptor.file].bytes;
+    const auto initial = descriptor.offset;
+    if (initial >= bytes.size()) return 0;
+    auto offset = initial;
+    for (const auto& slice : slices) {
+        const auto size = std::min<std::uint64_t>(slice.length, bytes.size() - offset);
+        if (size != 0 && !memory.allows(slice.address, size, Access::write)) return error(EFAULT);
+        offset += size;
+    }
+    for (const auto& slice : slices) {
+        const auto size = std::min<std::uint64_t>(slice.length, bytes.size() - descriptor.offset);
+        if (size != 0) memory.write(slice.address, std::span(bytes).subspan(descriptor.offset, size));
+        descriptor.offset += size;
+    }
+    return offset - initial;
+}
+
+std::uint64_t seek_input(LinuxProcess& process, std::uint64_t fd, std::uint64_t delta, std::uint64_t origin) {
+    if (!is_open(process, fd)) return error(EBADF);
+    if (fd < 3) return error(ESPIPE);
+    auto& descriptor = *process.descriptors[fd - 3];
+    if (origin > 2) return error(EINVAL);
+    const auto start = origin == 1 ? descriptor.offset : origin == 2 ? process.files[descriptor.file].bytes.size() : 0;
+    constexpr auto largest = static_cast<std::uint64_t>(std::numeric_limits<std::int64_t>::max());
+    if (delta > largest) {
+        if (std::uint64_t{0} - delta > start) return error(EINVAL);
+    } else if (delta > largest - start) {
+        return error(EOVERFLOW);
+    }
+    descriptor.offset = start + delta;
+    return descriptor.offset;
 }
 
 std::uint64_t close_input(LinuxProcess& process, std::uint64_t fd) {
-    if (fd < 3 || fd - 3 >= process.descriptors.size() || !process.descriptors[fd - 3]) return error(EBADF);
-    process.descriptors[fd - 3].reset();
+    if (!is_open(process, fd)) return error(EBADF);
+    if (fd < 3) process.standard_open[fd] = false;
+    else process.descriptors[fd - 3].reset();
     return 0;
 }
 
@@ -83,9 +131,20 @@ std::optional<std::uint64_t> process_call(Machine& machine, const LinuxRegisters
     const auto a1 = machine.cpu.reg(abi.arg1);
     const auto a2 = machine.cpu.reg(abi.arg2);
     switch (number) {
+    case 29: return error(is_open(process, a0) ? ENOTTY : EBADF); // No terminal or device ioctls.
     case 56: return open_input(machine, process, a0, a1, a2); // openat
     case 57: return close_input(process, a0);
-    case 63: return read_input(memory, process, a0, a1, a2);
+    case 62: return seek_input(process, a0, a1, a2);
+    case 63: {
+        const std::array slices{IoSlice{a1, a2}};
+        return read_input(memory, process, a0, slices);
+    }
+    case 65: { // readv
+        if (!is_open(process, a0) || a0 == 1 || a0 == 2) return error(EBADF);
+        if (a2 > max_io_vectors) return error(EINVAL);
+        const auto slices = io_vectors(memory, a1, a2);
+        return slices ? read_input(memory, process, a0, *slices) : error(EFAULT);
+    }
     case 96: return 1; // set_tid_address for the single guest thread.
     case 214: return set_break(memory, process, a0);
     case 215: { // munmap a whole anonymous mapping
@@ -113,12 +172,34 @@ std::optional<std::uint64_t> process_call(Machine& machine, const LinuxRegisters
     }
 }
 
+std::uint64_t capture(const Memory& memory, unsigned fd, std::span<const IoSlice> slices,
+                      std::size_t output_limit, std::size_t& output_used, RunResult& result) {
+    std::size_t total{};
+    for (const auto& slice : slices) {
+        if (slice.length > output_limit - output_used - total) return error(ENOSPC);
+        if (slice.length != 0 && !memory.allows(slice.address, slice.length, Access::read)) return error(EFAULT);
+        total += static_cast<std::size_t>(slice.length);
+    }
+    if (total == 0) return 0;
+    if (result.output.empty() || result.output.back().descriptor != fd) result.output.push_back({fd, {}});
+    auto& data = result.output.back().bytes;
+    auto offset = data.size();
+    data.resize(offset + total);
+    for (const auto& slice : slices) {
+        if (slice.length != 0) memory.read(slice.address, std::span(data).subspan(offset, slice.length));
+        offset += static_cast<std::size_t>(slice.length);
+    }
+    output_used += total;
+    return total;
+}
+
 }
 
 std::optional<Fault> linux_call(Machine& machine,
                                 std::size_t output_limit, std::size_t& output_used,
                                 RunResult& result) {
     constexpr unsigned syscall_write = 64;
+    constexpr unsigned syscall_writev = 66;
     constexpr unsigned syscall_exit = 93;
     constexpr unsigned syscall_exit_group = 94;
     const auto& abi = frontend(machine.profile).linux_registers;
@@ -130,7 +211,7 @@ std::optional<Fault> linux_call(Machine& machine,
         result.exit_status = static_cast<std::uint8_t>(cpu.reg(abi.result));
         return {};
     }
-    if (number != syscall_write) {
+    if (number != syscall_write && !(number == syscall_writev && machine.process)) {
         if (machine.process) {
             if (const auto result_value = process_call(machine, abi, number)) {
                 cpu.set_reg(abi.result, *result_value);
@@ -141,40 +222,24 @@ std::optional<Fault> linux_call(Machine& machine,
     }
 
     const auto fd = cpu.reg(abi.result);
-    const auto address = cpu.reg(abi.arg1);
-    const auto length = cpu.reg(abi.arg2);
-    const auto return_error = [&cpu, &abi](unsigned error) {
-        cpu.set_reg(abi.result, std::uint64_t{0} - error);
-    };
-    if (fd != 1 && fd != 2) {
-        return_error(EBADF);
+    if ((fd != 1 && fd != 2) || (machine.process && !is_open(*machine.process, fd))) {
+        cpu.set_reg(abi.result, error(EBADF));
         return {};
     }
-    if (length == 0) {
-        cpu.set_reg(abi.result, 0);
-        return {};
-    }
-    if (length > output_limit - output_used) {
-        return_error(ENOSPC);
-        return {};
-    }
-    if (!memory.allows(address, static_cast<std::size_t>(length), Access::read)) {
-        return_error(EFAULT);
-        return {};
-    }
-
-    if (!result.output.empty() && result.output.back().descriptor == fd) {
-        auto& bytes = result.output.back().bytes;
-        const auto start = bytes.size();
-        bytes.resize(start + static_cast<std::size_t>(length));
-        memory.read(address, std::span(bytes).subspan(start));
+    const auto start = cpu.reg(abi.arg1);
+    const auto count = cpu.reg(abi.arg2);
+    std::uint64_t value{};
+    if (number == syscall_write) {
+        const std::array slices{IoSlice{start, count}};
+        value = capture(memory, static_cast<unsigned>(fd), slices, output_limit, output_used, result);
+    } else if (count > max_io_vectors) {
+        value = error(EINVAL);
     } else {
-        Output output{static_cast<unsigned>(fd), std::vector<std::uint8_t>(length)};
-        memory.read(address, output.bytes);
-        result.output.push_back(std::move(output));
+        const auto slices = io_vectors(memory, start, count);
+        value = slices ? capture(memory, static_cast<unsigned>(fd), *slices, output_limit, output_used, result)
+                       : error(EFAULT);
     }
-    output_used += static_cast<std::size_t>(length);
-    cpu.set_reg(abi.result, length);
+    cpu.set_reg(abi.result, value);
     return {};
 }
 

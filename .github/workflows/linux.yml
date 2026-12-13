@@ -61,3 +61,5 @@ jobs:
         run: make -j2 block-lockstep CXX=g++-13 PYTHON=python3.12 QEMU_REFERENCE="$QEMU_REFERENCE"
       - name: Compare AArch64 instruction and native block state with QEMU
         run: make -j2 aarch64-lockstep CXX=g++-13 PYTHON=python3.12 QEMU_AARCH64="$QEMU_AARCH64"
+      - name: Compare complete reservation sequences with QEMU
+        run: make -j2 atomic-reference CXX=g++-13 PYTHON=python3.12 QEMU_REFERENCE="$QEMU_REFERENCE" QEMU_AARCH64="$QEMU_AARCH64"

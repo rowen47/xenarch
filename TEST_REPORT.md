@@ -157,3 +157,18 @@ musl fixture tests initialized data, a 64-byte-aligned zero-filled array,
 mutation, and exit on RV64 and AArch64. Its TLS allocation uses anonymous
 `mmap`. Both fixtures matched pinned QEMU and all three Xenarch backends
 via `make static-app`.
+
+## Standard musl utility paths
+
+- Pinned QEMU matched the four upstream utilities and the musl runtime
+  probe on both architectures. The probe exercises allocation, a 192 KiB
+  reallocation, deallocation, and integer formatted file input and output.
+  Tests compare stdout, stderr, and exit status on all three backends.
+- The 44 AArch64 debugger cases include 150 multi-instruction exits and
+  10 faults. They cover register and immediate conditional compare, bit
+  transforms, extract boundaries and D/Q transfer results. Complete
+  reservation sequences are checked outside debugger single-step because
+  QEMU AArch64 clears the monitor at a single-step boundary.
+- RV64 passed 76 instruction cases, 41 native exit runs, and 95 adapted
+  signatures. Regressions passed in optimized and ASan/UBSan builds.
+  The local sanitizer commands disabled leak detection.

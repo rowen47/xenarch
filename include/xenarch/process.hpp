@@ -30,10 +30,11 @@ struct ProcessConfig {
 struct LinuxProcess {
     struct Descriptor {
         std::size_t file;
-        std::size_t offset{};
+        std::uint64_t offset{};
     };
     std::vector<GuestFile> files;
     std::array<std::optional<Descriptor>, max_guest_files> descriptors{};
+    std::array<bool, 3> standard_open{true, true, true};
     std::uint64_t heap_base{};
     std::uint64_t program_break{};
     std::uint64_t next_mapping{0x0000400000000000ULL};

@@ -30,13 +30,16 @@ sets RV64 `tp` or AArch64 `TPIDR_EL0`.
 | --- | --- |
 | `openat` 56 | `AT_FDCWD` and read-only flags, including the guest's `O_LARGEFILE` and `O_CLOEXEC`. Exact matches against explicitly supplied guest names. |
 | `read` 63 and `close` 57 | Immutable input bytes and independent descriptor offsets. fd 0 yields EOF. Reads into invalid or read-only guest memory return EFAULT without advancing. |
+| `lseek` 62 | Signed offsets with SET, CUR and END on open staged files. Standard streams are nonseekable. |
+| `readv` 65 and `writev` 66 | At most 64 checked 16-byte guest vectors per call. Output is captured on fd 1/2 within the ordinary cap. A bad vector returns an error without a partially applied transfer. |
+| `ioctl` 29 | Open virtual descriptors report ENOTTY. This includes musl's terminal-size probe. |
 | `set_tid_address` 96 | Returns a fixed single-thread TID of 1 for runtime startup. |
 | `brk` 214 | Up to 1 MiB of page-rounded read/write heap after the image. Failure returns the existing break. |
 | `mmap` 222 and `munmap` 215 | Private anonymous mappings from one bounded 16 MiB address arena, with optional read/write permissions. Only the kernel-chosen address form and whole-mapping removal are supported. Executable and file-backed mappings are rejected. |
 
 Up to 16 immutable named inputs can be preloaded, with 1 MiB total. Names
 are opaque and the guest cannot resolve them through the host filesystem.
-Unlisted syscall numbers still fault explicitly.
-Dynamic linking, threads, signals, file metadata APIs and general libc
-compatibility are outside this profile. The verified program is sbase
-`cat` using musl startup and a small diagnostic adapter. [Reproduce the application demo](docs/STATIC_APP.md)
+Unlisted syscall numbers still fault explicitly. Dynamic linking, threads,
+signals, file metadata APIs and general libc compatibility are outside this
+profile. The verified musl profile runs four unmodified sbase utilities,
+including their original formatted diagnostics. [Application matrix](docs/STATIC_APP.md)

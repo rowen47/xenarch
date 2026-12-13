@@ -17,7 +17,7 @@
 
 Loads and stores are little-endian and must be naturally aligned. Loads to x0 still check memory and can fault. A taken branch or jump to an unaligned address faults on the control-transfer instruction. A jump to an aligned, inaccessible address completes and the subsequent fetch faults. JALR clears target bit zero. The single-hart execution environment serializes observable effects, so FENCE has no extra runtime effect. Reserved FENCE field combinations are treated as ordinary FENCE as prescribed for a base implementation. EBREAK stops with a breakpoint fault.
 
-CSR, instruction-fetch fence, atomic, floating-point, vector and privileged instructions are outside the profile. Unsupported and malformed encodings produce an illegal-instruction fault with the fetched word. Unflagged ELF images use four-byte fetches and IALIGN=32.
+RV64 supports the Zalrsc W/D LR and SC instructions, including acquire and release encodings, in the single-threaded guest model. AMOs, CSR instructions, instruction-fetch fences, floating-point, vector and privileged instructions are outside the profile. Unsupported and malformed encodings produce an illegal-instruction fault with the fetched word. Unflagged ELF images use four-byte fetches and IALIGN=32.
 
 ## Compressed integer profile
 
@@ -63,12 +63,14 @@ width restrictions and reserved subencodings are checked during decoding.
 | --- | --- |
 | Arithmetic | ADD/ADDS/SUB/SUBS in immediate, shifted-register and extended-register forms |
 | Logic and shifts | AND/ANDS, ORR, EOR including immediate masks and shifted-register forms. BIC, ORN, EON, BICS via operand inversion. LSLV, LSRV, ASRV, RORV and immediate aliases of SBFM/UBFM. |
-| Bit and move operations | MOVN, MOVZ, MOVK, SBFM, BFM, UBFM |
+| Bit and move operations | MOVN, MOVZ, MOVK, SBFM, BFM, UBFM, RBIT, CLZ, EXTR |
 | Multiply and divide | MADD, MSUB, SMADDL, SMSUBL, UMADDL, UMSUBL, SMULH, UMULH, SDIV, UDIV |
-| Conditional selection | CSEL, CSINC, CSINV, CSNEG |
+| Conditional selection and flags | CSEL, CSINC, CSINV, CSNEG, CCMP and CCMN with a register or immediate |
 | Control | B, BL, B.cond, BR, BLR, RET, CBZ/CBNZ, TBZ/TBNZ |
 | Addresses and memory | ADR, ADRP, integer LDR/STR with unsigned, unscaled, register, pre- or post-index addressing, supported signed loads, integer literal loads, and W/X LDP/STP. Excludes writeback aliases with constrained results. |
-| Environment | NOP, BRK, SVC #0, MRS/MSR of TPIDR_EL0 |
+| ABI register transfers | D/Q LDR and STR with unsigned, unscaled, indexed or writeback addressing |
+| Exclusives | W/X LDXR, LDAXR, STXR and STLXR. Constrained status/data and status/base aliases are rejected. |
+| Environment | NOP, BRK, SVC #0, MRS/MSR of TPIDR_EL0, CLREX and DMB ISH |
 
 A64 W writes zero-extend, and flag-setting operations update NZCV even when Rd
 discards the result. A64 division by zero yields zero. Xenarch's memory policy
@@ -79,3 +81,10 @@ first store visible if the second faults. Both defer base writeback until
 the transfers complete. Xenarch models ordinary single-threaded RAM and
 does not advertise FEAT_LSE2.
 [Arm A64 reference](https://support.arm.com/documentation/ddi0596/2021-09/Base-Instructions)
+
+Both architectures use a per-machine reservation for one naturally aligned
+operand. Checked overlapping writes and mapping changes invalidate it. A64
+store-exclusive with a failed monitor skips the data access, while RV64
+SC checks write permissions. Native execution resumes after the reservation
+is consumed or cleared, so native stores cannot bypass the monitor. The
+single-threaded model gives no inter-thread memory-ordering guarantees.

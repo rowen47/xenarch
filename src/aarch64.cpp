@@ -84,9 +84,13 @@ std::optional<Operation> logical(std::uint32_t word, ResultWidth width, unsigned
 }
 
 std::optional<Operation> memory(std::uint32_t word) {
-    const auto size = field(word, 30, 2);
-    const auto bytes = static_cast<std::uint8_t>(1U << size);
+    const bool vector = field(word, 26) != 0;
+    const auto encoded_size = field(word, 30, 2);
     const auto opc = field(word, 22, 2);
+    const bool quad = vector && opc >= 2;
+    if (vector && (quad ? encoded_size != 0 : encoded_size != 3)) return {}; // D and Q transfers.
+    const auto size = quad ? 4U : encoded_size;
+    const auto bytes = static_cast<std::uint8_t>(1U << size);
     const unsigned rn = field(word, 5, 5), rt = field(word, 0, 5);
     const auto target = reg(rt);
     const auto base = reg(rn, true);
@@ -103,9 +107,10 @@ std::optional<Operation> memory(std::uint32_t word) {
     } else {
         offset = sign_extend<9>(field(word, 12, 9));
         const auto mode = field(word, 10, 2);
-        if (mode == 2 || (mode != 0 && rn != 31 && rn == rt)) return {};
+        if (mode == 2 || (!vector && mode != 0 && rn != 31 && rn == rt)) return {};
         address.update = mode == 1 ? AddressUpdate::after : mode == 3 ? AddressUpdate::before : AddressUpdate::none;
     }
+    if (vector) return VectorTransfer{base, offset, address, static_cast<std::uint8_t>(rt), bytes, (opc & 1) != 0};
     if (opc == 0) return Store{target, base, offset, bytes, address};
     if (opc == 1) return Load{target, base, offset, bytes, false, x64, address};
     if (opc == 2 && bytes < 8) return Load{target, base, offset, bytes, true, x64, address};
@@ -163,6 +168,11 @@ std::optional<ir::Operation> decode(std::uint32_t word) {
         if (kind >= modes.size() || field(word, 22) != full || rotate >= bits || last >= bits) return {};
         return BitField{rd, rn, rotate, last, width, modes[kind]};
     }
+    if ((word & 0x7fa00000U) == 0x13800000U) {
+        const auto offset = field(word, 10, 6);
+        if (field(word, 22) != full || offset >= bits) return {};
+        return ExtractPair{rd, rn, rm, static_cast<std::uint8_t>(offset), width};
+    }
     if ((word & 0x1f000000U) == 0x10000000U) {
         const auto immediate = sign_extend<21>((field(word, 5, 19) << 2) | field(word, 29, 2));
         return PcRelative{rd, full ? immediate << 12 : immediate, full ? all << 12 : all};
@@ -185,7 +195,17 @@ std::optional<ir::Operation> decode(std::uint32_t word) {
     case 0xd63f0000U: return Jump{reg(30), rn, 0, all, false};
     default: break;
     }
-    if ((word & 0x3f000000U) == 0x39000000U || (word & 0x3f000000U) == 0x38000000U) return memory(word);
+    if ((word & 0x3b000000U) == 0x39000000U || (word & 0x3b000000U) == 0x38000000U) return memory(word);
+    if ((word & 0xbfe07c00U) == 0x88007c00U || (word & 0xbfff7c00U) == 0x885f7c00U) {
+        const bool load = field(word, 22) != 0;
+        const auto base = field(word, 5, 5);
+        const auto data = field(word, 0, 5);
+        const auto status = field(word, 16, 5);
+        if (!load && (status == data || (status == base && base != 31))) return {};
+        const auto size = static_cast<std::uint8_t>(field(word, 30) ? 8 : 4);
+        return Exclusive{load ? rd : reg(status), reg(base, true), rd, size, load, false,
+                         static_cast<std::uint8_t>(base == 31 ? 16 : 1), true};
+    }
     if ((word & 0x3e000000U) == 0x28000000U) return pair(word);
     if ((word & 0x3f000000U) == 0x18000000U) {
         const auto opc = field(word, 30, 2);
@@ -217,11 +237,21 @@ std::optional<ir::Operation> decode(std::uint32_t word) {
         const auto otherwise = static_cast<SelectElse>((field(word, 30) << 1) | field(word, 10));
         return Select{rd, rn, rm, static_cast<FlagCondition>(field(word, 12, 4)), otherwise, width};
     }
+    if ((word & 0x3fe00410U) == 0x3a400000U) {
+        const Operand right = field(word, 11) ? Operand{std::uint64_t{field(word, 16, 5)}} : Operand{rm};
+        return FlagCompare{right, rn, static_cast<FlagCondition>(field(word, 12, 4)),
+                           field(word, 30) ? FlagWrite::subtract : FlagWrite::add, width,
+                           static_cast<std::uint8_t>(field(word, 0, 4))};
+    }
     if ((word & 0xffffffe0U) == 0xd53bd040U) return ThreadPointer{rd, false}; // MRS TPIDR_EL0
     if ((word & 0xffffffe0U) == 0xd51bd040U) return ThreadPointer{rd, true};  // MSR TPIDR_EL0
+    if ((word & 0x7ffffc00U) == 0x5ac00000U) return BitTransform{rd, rn, width, BitTransformKind::reverse};
+    if ((word & 0x7ffffc00U) == 0x5ac01000U) return BitTransform{rd, rn, width, BitTransformKind::count_leading_zero};
     if (word == 0xd4000001U) return Effect::environment_call;
     if ((word & 0xffe0001fU) == 0xd4200000U) return Effect::breakpoint;
     if (word == 0xd503201fU) return Effect::fence;
+    if (word == 0xd5033bbfU) return Effect::fence; // DMB ISH, single guest thread.
+    if ((word & 0xfffff0ffU) == 0xd503305fU) return Effect::clear_exclusive;
     return {};
 }
 

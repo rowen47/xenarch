@@ -160,6 +160,24 @@ def native_cases():
     yield Case("thread-pointer", tuple(setup() + [
         mov(4, 0x1234), 0xd51bd044, 0xd53bd045, 0xd53bd05f, 0xd51bd05f, 0xd53bd046, *end(0),
     ]), bytes(MEMORY_SIZE))
+    yield Case("stdio-abi", tuple(setup() + [
+        0x3dc0039f,  # LDR Q31,[X28]
+        0x3d80079f,  # STR Q31,[X28,#16]
+        add(9, 28, 16),
+        0x3cc10d3e,  # LDR Q30,[X9,#16]!
+        0x3c81053e,  # STR Q30,[X9],#16
+        0xfd40039f,  # LDR D31,[X28] clears the upper half.
+        0x3d800b9f,  # STR Q31,[X28,#32]
+        0xfd00139e,  # STR D30,[X28,#32]
+        mov(4, 0x81), 0x5ac00085, 0xdac00086, 0x5ac01087, 0xdac013e8,
+        0x7a410887,  # CCMP W4,#1,#7,EQ (true from setup)
+        0xfa43108a,  # CCMP X4,X3,#10,NE
+        0xba440088,  # CCMN X4,X4,#8,EQ (false)
+        0x13850c8b,  # EXTR W11,W4,W5,#3
+        0x93c5fc8c,  # EXTR X12,X4,X5,#63
+        0x1385008d,  # EXTR W13,W4,W5,#0
+        *end(0),
+    ]), bytes(range(MEMORY_SIZE // 2)) * 2)
 
 
 def writeback_case():
@@ -191,6 +209,8 @@ def faults():
                fault="store-access-fault")
     yield Case("read-gap", tuple(prefix + [mov(1, 4, 1), mem(0, 1, 0)]), data,
                fault="load-access-fault")
+    yield Case("exclusive-read-gap", tuple(prefix + [mov(9, 4, 1), 0xc85f7d25]), data,
+               fault="load-access-fault", fault_address=0x40000)
     yield Case("guard-write-rx", tuple(prefix + [mov(1, DATA >> 16, 1), branch(4),
         mem(0, 1, 0, load=False), mov(1, 1, 1), branch(-8)]), data,
         fault="store-access-fault")

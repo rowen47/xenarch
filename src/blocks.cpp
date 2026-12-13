@@ -65,7 +65,10 @@ RunResult run_blocks(Machine& machine, const RunOptions& options) {
         auto& block = cache[(key >> cache_shift) % cache.size()];
         if (block.size == 0 || block.start != key) translate(block, machine, guest, native_limit);
         std::size_t i{};
-        if (block.native.instructions != 0 && block.native.instructions <= options.instruction_limit - result.retired) {
+        // Generated stores do not participate in the portable exclusive
+        // monitor. Keep a live reservation on checked execution.
+        if (block.native.instructions != 0 && block.native.instructions <= options.instruction_limit - result.retired &&
+            !machine.memory.has_reservation()) {
             i = block.native.execute(machine.cpu);
             const bool guard_miss = i < block.native.instructions;
             result.retired += i;

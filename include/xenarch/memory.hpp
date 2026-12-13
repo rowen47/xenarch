@@ -30,6 +30,13 @@ public:
     bool read(std::uint64_t address, std::span<std::uint8_t> destination) const;
     bool write(std::uint64_t address, std::span<const std::uint8_t> source);
     bool fetch(std::uint64_t address, std::span<std::uint8_t> destination) const;
+    /// Single-guest-thread reservation over one checked memory operand.
+    void reserve(std::uint64_t address, unsigned width) { reservation_ = {address, width}; }
+    bool has_reservation() const { return reservation_.width != 0; }
+    void clear_reservation() { reservation_.width = 0; }
+    bool matches_reservation(std::uint64_t address, unsigned width) const {
+        return reservation_.width == width && reservation_.address == address;
+    }
 
 private:
     friend struct detail::NativeCode;
@@ -41,6 +48,8 @@ private:
     std::size_t capacity_{default_capacity};
     std::size_t used_{};
     std::uint64_t mapping_generation_{};
+    struct Reservation { std::uint64_t address; unsigned width; };
+    Reservation reservation_{};
     bool copy_out(std::uint64_t address, std::span<std::uint8_t> destination,
                   Access access) const;
 };

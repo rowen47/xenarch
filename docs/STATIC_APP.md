@@ -1,5 +1,35 @@
 # Static application demonstration
 
+## Upstream sbase utilities
+
+`make runtime-app` builds original sbase 0.1 sources with musl 1.2.5 and
+pinned GCC libraries. Both architectures use standard libc startup and
+original diagnostics. AArch64 selects musl's own generic C `memcpy` and
+`memset` rather than the architecture's SIMD assembly. No application
+source is changed.
+
+| Program and tested path | RV64 | AArch64 |
+| --- | --- | --- |
+| `cat -u`, binary inputs, missing-file diagnostic | Pass | Pass |
+| `cksum`, multiple input files and missing file | Pass | Pass |
+| `wc -lwc`, multiple text files and missing file | Pass | Pass |
+| `sort -ru` and `sort -c`, lexical sort and disorder diagnostic | Pass | Pass |
+| `sort -n`, signed decimal integers | Pass | Stops at `BTI c` (`0xd503245f`) at `__floatsitf+0` in the linked compiler runtime |
+| `musl-runtime.c`, calloc/realloc/free and integer fscanf/printf | Pass | Pass |
+
+Pass means all three Xenarch backends match pinned QEMU on stderr, stdout
+and status. The table covers the listed invocations. Reproduce the AArch64
+numeric path with `build/xenarch --linux --file numbers.txt build/runtime-app/aarch64/numbers.txt build/runtime-app/aarch64/sort.elf -n numbers.txt`.
+
+The optional target expects `rv-compiler.deb` and `arm-libgcc.deb` under
+`build-tools/runtime` (`RUNTIME_PACKAGES` overrides it). The runner verifies
+the Ubuntu package checksums before extracting the needed `libgcc.a`.
+The RV package supplies the rv64imac/lp64 multilib.
+[RV64 compiler runtime](https://packages.ubuntu.com/noble/gcc-riscv64-unknown-elf) ·
+[AArch64 compiler runtime](https://packages.ubuntu.com/noble-updates/libgcc-13-dev-arm64-cross)
+
+## Original adapted cat and TLS regression
+
 The demonstration builds sbase 0.1 `cat.c`, `concat.c` and `writeall.c`
 from the upstream archive and links them with musl 1.2.5 startup and libc.
 The RV64 build uses the soft-float ABI. The AArch64 build links musl's

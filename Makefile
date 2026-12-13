@@ -75,6 +75,10 @@ QEMU_AARCH64 ?= build-tools/qemu-arm/usr/bin/qemu-aarch64
 aarch64-lockstep: $(BUILD)/lockstep-probe
 	$(PYTHON) tests/aarch64_lockstep.py $(BUILD)/lockstep-probe $(QEMU_AARCH64) $(BUILD)/aarch64-lockstep
 
+.PHONY: atomic-reference
+atomic-reference: $(BUILD)/xenarch
+	$(PYTHON) tests/atomic_reference.py $(BUILD)/xenarch $(QEMU_REFERENCE) $(QEMU_AARCH64) $(BUILD)/atomic-reference
+
 .PHONY: multiarch-workloads
 multiarch-workloads: $(BUILD)/xenarch
 	$(PYTHON) tests/multiarch_workloads.py $(BUILD)/xenarch $(QEMU_REFERENCE) $(QEMU_AARCH64) $(BUILD)/multiarch-workloads
@@ -84,3 +88,9 @@ APP_ARCHIVES ?= build-tools/apps
 .PHONY: static-app
 static-app: $(BUILD)/xenarch
 	$(PYTHON) tests/static_app.py $(BUILD)/xenarch $(QEMU_REFERENCE) $(QEMU_AARCH64) $(APP_ARCHIVES) $(BUILD)/static-app
+
+RUNTIME_PACKAGES ?= build-tools/runtime
+
+.PHONY: runtime-app
+runtime-app: $(BUILD)/xenarch
+	$(PYTHON) tests/runtime_app.py $(BUILD)/xenarch $(QEMU_REFERENCE) $(QEMU_AARCH64) $(APP_ARCHIVES) $(RUNTIME_PACKAGES) $(BUILD)/runtime-app
