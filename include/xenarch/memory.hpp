@@ -25,6 +25,8 @@ public:
              std::span<const std::uint8_t> initial = {});
     /// Resize or remove an existing data region by its exact base address.
     bool resize_data(std::uint64_t base, std::uint64_t size);
+    /// Replace an existing data prefix with zeroed, inaccessible bytes.
+    bool guard_data_prefix(std::uint64_t base, std::uint64_t size);
     std::uint64_t mapping_generation() const { return mapping_generation_; }
     bool allows(std::uint64_t address, std::size_t size, Access access) const;
     bool read(std::uint64_t address, std::span<std::uint8_t> destination) const;
@@ -43,6 +45,7 @@ private:
     struct Region {
         std::vector<std::uint8_t> bytes;
         unsigned permissions;
+        std::size_t guard_prefix{};
     };
     std::map<std::uint64_t, Region> regions_;
     std::size_t capacity_{default_capacity};

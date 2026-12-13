@@ -172,3 +172,14 @@ via `make static-app`.
 - RV64 passed 76 instruction cases, 41 native exit runs, and 95 adapted
   signatures. Regressions passed in optimized and ASan/UBSan builds.
   The local sanitizer commands disabled leak detection.
+
+## BusyBox and the mallocng guard page
+
+The minimal BusyBox 1.36.1 build matched QEMU for echo, binary cat and
+cksum on both guests and all backends. Musl's single fixed PROT_NONE heap
+page passed end-to-end checks for adjacent access and the expected fault.
+The core suite checks that modifying permissions invalidates an already
+translated heap access. Optimized and ASan/UBSan runs passed. A deliberate
+stock AArch64 build stopped at the first SIMD instruction in musl memset.
+The AArch64 lockstep suite compared 44 cases, 1,651 retirements and
+151 multi-instruction exits, including baseline BTI and PAuth hint behavior.

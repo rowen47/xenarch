@@ -23,19 +23,20 @@ def verify_archive(path, expected):
             raise RuntimeError(f"archive checksum mismatch for {path.name}")
 
 
-def copy_libgcc(package, expected, member, output):
+def extract_runtime(package, expected, members):
     verify_archive(package, expected)
     with subprocess.Popen(["dpkg-deb", "--fsys-tarfile", package], stdout=subprocess.PIPE) as unpack:
-        found = False
+        found = set()
         with tarfile.open(fileobj=unpack.stdout, mode="r|") as archive:
             for entry in archive:
-                if entry.name == "./" + member:
+                name = entry.name.removeprefix("./")
+                if name in members:
                     if not entry.isfile():
-                        raise RuntimeError("expected a regular compiler runtime archive")
-                    output.write_bytes(archive.extractfile(entry).read())
-                    found = True
-        if unpack.wait() or not found:
-            raise RuntimeError(f"missing compiler runtime in {package.name}")
+                        raise RuntimeError("expected a regular compiler runtime file")
+                    members[name].write_bytes(archive.extractfile(entry).read())
+                    found.add(name)
+        if unpack.wait() or members.keys() != found:
+            raise RuntimeError(f"missing compiler runtime files in {package.name}")
 
 
 @dataclass(frozen=True)
@@ -130,7 +131,7 @@ def main(executable, rv_qemu, arm_qemu, archives, packages, directory):
         build = build_runtime(work, musl, target.arch, tools / target.compiler / "usr",
                               tools / target.binutils / "usr", target.flags)
         libgcc = work / "libgcc.a"
-        copy_libgcc(packages / target.package, target.checksum, target.libgcc, libgcc)
+        extract_runtime(packages / target.package, target.checksum, {target.libgcc: libgcc})
         staging = inputs(work)
         cases = scenarios()
         if target.arch == "riscv64":

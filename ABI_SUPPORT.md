@@ -35,7 +35,7 @@ sets RV64 `tp` or AArch64 `TPIDR_EL0`.
 | `ioctl` 29 | Open virtual descriptors report ENOTTY. This includes musl's terminal-size probe. |
 | `set_tid_address` 96 | Returns a fixed single-thread TID of 1 for runtime startup. |
 | `brk` 214 | Up to 1 MiB of page-rounded read/write heap after the image. Failure returns the existing break. |
-| `mmap` 222 and `munmap` 215 | Private anonymous mappings from one bounded 16 MiB address arena, with optional read/write permissions. Only the kernel-chosen address form and whole-mapping removal are supported. Executable and file-backed mappings are rejected. |
+| `mmap` 222 and `munmap` 215 | Private anonymous mappings from one bounded 16 MiB address arena, with optional read/write permissions and whole-mapping removal. A fixed mapping is allowed solely to replace the first allocated heap page with a one-page `PROT_NONE` guard for musl mallocng. Executable and file-backed mappings are rejected. |
 
 Up to 16 immutable named inputs can be preloaded, with 1 MiB total. Names
 are opaque and the guest cannot resolve them through the host filesystem.

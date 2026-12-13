@@ -45,8 +45,26 @@ bool Memory::resize_data(std::uint64_t base, std::uint64_t size) {
     const auto next = std::next(region);
     if (next != regions_.end() && size > next->first - base) return false;
     if (size == 0) regions_.erase(region);
-    else region->second.bytes.resize(static_cast<std::size_t>(size));
+    else {
+        region->second.bytes.resize(static_cast<std::size_t>(size));
+        region->second.guard_prefix = std::min<std::size_t>(region->second.guard_prefix, size);
+    }
     used_ = used_ - prior_size + static_cast<std::size_t>(size);
+    ++mapping_generation_;
+    clear_reservation();
+    return true;
+}
+
+bool Memory::guard_data_prefix(std::uint64_t base, std::uint64_t size) {
+    const auto region = regions_.find(base);
+    if (region == regions_.end() || size == 0 || size > region->second.bytes.size() ||
+        (region->second.permissions & static_cast<unsigned>(Access::execute)) != 0) return false;
+    auto& data = region->second;
+    const auto prefix = static_cast<std::size_t>(size);
+    if (prefix < data.guard_prefix) return false;
+    if (prefix == data.guard_prefix) return true;
+    std::ranges::fill(std::span(data.bytes).first(prefix), std::uint8_t{});
+    data.guard_prefix = prefix;
     ++mapping_generation_;
     clear_reservation();
     return true;
@@ -63,7 +81,7 @@ bool Memory::allows(std::uint64_t address, std::size_t size, Access access) cons
         }
         --region;
         const auto offset = address - region->first;
-        if (offset >= region->second.bytes.size() ||
+        if (offset >= region->second.bytes.size() || offset < region->second.guard_prefix ||
             (region->second.permissions & static_cast<unsigned>(access)) == 0) {
             return false;
         }

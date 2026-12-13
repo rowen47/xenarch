@@ -156,10 +156,18 @@ std::optional<std::uint64_t> process_call(Machine& machine, const LinuxRegisters
     }
     case 222: { // mmap anonymous private data pages
         constexpr std::uint64_t anonymous_private = 0x22;
-        if (a0 != 0 || a1 == 0 || (a2 & ~std::uint64_t{data_permissions}) != 0 ||
-            machine.cpu.reg(abi.arg3) != anonymous_private ||
+        constexpr std::uint64_t fixed = 0x10;
+        if (a1 == 0 || (a2 & ~std::uint64_t{data_permissions}) != 0 ||
             static_cast<std::uint32_t>(machine.cpu.reg(abi.arg4)) != 0xffffffffU ||
             machine.cpu.reg(abi.arg5) != 0) return error(EINVAL);
+        const auto flags = machine.cpu.reg(abi.arg3);
+        if (flags == (anonymous_private | fixed)) {
+            // musl mallocng replaces its first allocated heap page with an
+            // inaccessible guard. Only that exact replacement is supported.
+            if (a0 != process.heap_base || a1 != guest_page_size || a2 != 0) return error(EINVAL);
+            return memory.guard_data_prefix(a0, a1) ? a0 : error(ENOMEM);
+        }
+        if (flags != anonymous_private || a0 != 0) return error(EINVAL);
         const auto address = process.next_mapping;
         if (a1 > mapping_limit - address) return error(ENOMEM);
         const auto size = page_round(a1);

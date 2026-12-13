@@ -185,3 +185,17 @@
   instruction comparisons, 41 native block comparisons and 95 signatures.
 - AArch64 sort -n stops at the compiler runtime's BTI hint. BusyBox
   allocator startup uses a fixed PROT_NONE guard in its own heap.
+
+## v0.2 minimal BusyBox and allocator guard
+
+- The standard musl checkpoint `c8cef6e` passed hosted CI.
+- The pinned BusyBox 1.36.1 build matched QEMU on echo, cat and cksum
+  across both guests and all backends. The AArch64 build selects generic
+  musl memory routines. BTI and PACIASP/AUTIASP use the baseline hint
+  behavior, moving the AArch64 numeric sort blocker to FMOV.
+- The heap guard uses one fixed PROT_NONE page at the allocated heap base.
+  Native access excludes the guard even when the backing allocation stays
+  in place. Regression, sanitizer, QEMU app, and guard-fault checks passed.
+- On a 256-line sbase sort the original native cache translated 276,055
+  blocks on RV64 and 239,180 on AArch64 while visiting fewer than 850
+  distinct block starts per guest. The next change targets that churn.

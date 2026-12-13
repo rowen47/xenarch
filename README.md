@@ -20,10 +20,11 @@ The hello fixture prints `hello from RV64I` and exits with status 42. Tracing an
 
 `make sanitize` builds with AddressSanitizer and UndefinedBehaviorSanitizer. On hosts where LeakSanitizer cannot attach, use `ASAN_OPTIONS=detect_leaks=0 make sanitize`. `make test` uses QEMU user-mode, RISC-V GNU binutils and LLVM MC when available. It reports any skips. `make benchmark` compares the three backends on controlled counting, integer mix and load/store loops.
 
-The opt-in `--linux` process profile provides a startup stack, explicit
-arguments and environment, a bounded heap and anonymous mappings, and
-read-only staged inputs. The two verified static sbase `cat` builds use
-musl startup and a minimal diagnostics adapter. [Process ABI](ABI_SUPPORT.md) · [Application demonstration](docs/STATIC_APP.md)
+The opt-in `--linux` process profile provides a startup stack, static TLS,
+explicit arguments and environment, bounded memory mappings, and read-only
+staged inputs. The verified application matrix covers four original sbase
+utilities and three applets from a minimal static BusyBox build on both
+architectures. [Process ABI](ABI_SUPPORT.md) · [Application matrix](docs/STATIC_APP.md)
 
 ## Experimental release
 

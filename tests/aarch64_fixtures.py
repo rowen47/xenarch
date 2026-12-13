@@ -176,6 +176,9 @@ def native_cases():
         0x13850c8b,  # EXTR W11,W4,W5,#3
         0x93c5fc8c,  # EXTR X12,X4,X5,#63
         0x1385008d,  # EXTR W13,W4,W5,#0
+        0xd503241f, 0xd503245f, 0xd503249f, 0xd50324df,  # BTI hints without guarded pages
+        mov(30, 0x4321),
+        0xd503233f, 0xd50323bf,  # PACIASP/AUTIASP preserve LR without FEAT_PAuth.
         *end(0),
     ]), bytes(range(MEMORY_SIZE // 2)) * 2)
 

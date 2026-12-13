@@ -250,6 +250,10 @@ std::optional<ir::Operation> decode(std::uint32_t word) {
     if (word == 0xd4000001U) return Effect::environment_call;
     if ((word & 0xffe0001fU) == 0xd4200000U) return Effect::breakpoint;
     if (word == 0xd503201fU) return Effect::fence;
+    // BTI is a hint on ordinary executable pages. No guarded pages are mapped.
+    if ((word & 0xffffff3fU) == 0xd503241fU) return Effect::fence;
+    // The HINT forms of PACIASP and AUTIASP are NOPs without FEAT_PAuth.
+    if (word == 0xd503233fU || word == 0xd50323bfU) return Effect::fence;
     if (word == 0xd5033bbfU) return Effect::fence; // DMB ISH, single guest thread.
     if ((word & 0xfffff0ffU) == 0xd503305fU) return Effect::clear_exclusive;
     return {};

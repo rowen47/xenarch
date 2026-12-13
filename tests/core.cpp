@@ -564,6 +564,12 @@ void process_syscalls(GuestProfile profile, std::uint32_t instruction) {
     check(call(214, {heap + 1}) == heap + 1 && !machine.memory.allows(heap + 4096, 1, Access::read));
     check(call(214, {heap + 4100}) == heap + 4100 && guest_word(machine.memory, heap + 4096) == 0);
     check(call(214, {ones}) == heap + 4100 && !machine.memory.allows(heap, 1, Access::execute));
+    check(call(222, {heap, 8192, 0, 0x32, ones, 0}) == err(EINVAL));
+    check(call(222, {heap + 4096, 4096, 0, 0x32, ones, 0}) == err(EINVAL));
+    check(call(222, {heap, 4096, 0, 0x32, ones, 0}) == heap);
+    check(!machine.memory.allows(heap, 1, Access::read) && !machine.memory.allows(heap, 1, Access::write));
+    check(!machine.memory.allows(heap + 4095, 2, Access::read) &&
+          machine.memory.allows(heap + 4096, 1, Access::write));
 
     check(call(222, {0, 4096, 7, 0x22, ones, 0}) == err(EINVAL));
     check(call(222, {0, 4096, 3, 0x32, ones, 0}) == err(EINVAL));
@@ -601,25 +607,31 @@ void reservation_boundaries() {
 
 void native_mapping_change() {
     constexpr auto data = base + 0x8000;
-    // Visit one translated LD, shrink its heap mapping, then revisit it.
-    auto machine = program({
-        imm(0x03, 3, 0, 3, 4), branch(0, 12), 0x73,
-        jump(0, static_cast<unsigned>(-12)), imm(0x13, 0, 1, 1, 0),
-        jump(0, static_cast<unsigned>(-20)),
-    });
-    auto& process = machine.process.emplace();
-    process.heap_base = data;
-    process.program_break = data + 4096;
-    check(machine.memory.map(data, 4096, r | w));
-    machine.cpu.set_reg(4, data);
-    machine.cpu.set_reg(10, data);
-    machine.cpu.set_reg(17, 214);
-    const auto result = run_selected(machine, {.instruction_limit = 10});
-    fault_is(result, Cause::load_access, data);
-    check(result.retired == 8 && machine.cpu.pc == base);
+    for (const auto syscall : {214U, 222U}) {
+        // Prime the same translated LD twice. Shrink or guard the heap and
+        // revisit the cached target with the original physical backing address.
+        auto machine = program({
+            imm(0x03, 3, 0, 3, 4), branch(0, 12), 0x73,
+            jump(0, static_cast<unsigned>(-12)), imm(0x13, 0, 1, 1, 0),
+            jump(0, static_cast<unsigned>(-20)),
+        });
+        auto& process = machine.process.emplace();
+        process.heap_base = data;
+        process.program_break = data + 8192;
+        check(machine.memory.map(data, 8192, r | w));
+        machine.cpu.set_reg(4, data);
+        machine.cpu.set_reg(10, data);
+        machine.cpu.set_reg(11, 4096);
+        machine.cpu.set_reg(13, 0x32);
+        machine.cpu.set_reg(14, ones);
+        machine.cpu.set_reg(17, syscall);
+        const auto result = run_selected(machine, {.instruction_limit = 10});
+        fault_is(result, Cause::load_access, data);
+        check(result.retired == 8 && machine.cpu.pc == base);
 #if defined(__linux__) && defined(__x86_64__)
-    if (backend == Backend::native) check(result.native_memory_retired == 2);
+        if (backend == Backend::native) check(result.native_memory_retired == 2);
 #endif
+    }
 }
 
 void compressed_instructions() {

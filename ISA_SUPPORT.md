@@ -70,7 +70,7 @@ width restrictions and reserved subencodings are checked during decoding.
 | Addresses and memory | ADR, ADRP, integer LDR/STR with unsigned, unscaled, register, pre- or post-index addressing, supported signed loads, integer literal loads, and W/X LDP/STP. Excludes writeback aliases with constrained results. |
 | ABI register transfers | D/Q LDR and STR with unsigned, unscaled, indexed or writeback addressing |
 | Exclusives | W/X LDXR, LDAXR, STXR and STLXR. Constrained status/data and status/base aliases are rejected. |
-| Environment | NOP, BRK, SVC #0, MRS/MSR of TPIDR_EL0, CLREX and DMB ISH |
+| Environment | NOP, BRK, SVC #0, MRS/MSR of TPIDR_EL0, CLREX and DMB ISH. BTI, PACIASP and AUTIASP use their architectural hint behavior with guarded pages and pointer authentication absent. |
 
 A64 W writes zero-extend, and flag-setting operations update NZCV even when Rd
 discards the result. A64 division by zero yields zero. Xenarch's memory policy

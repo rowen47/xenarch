@@ -14,7 +14,7 @@ source is changed.
 | `cksum`, multiple input files and missing file | Pass | Pass |
 | `wc -lwc`, multiple text files and missing file | Pass | Pass |
 | `sort -ru` and `sort -c`, lexical sort and disorder diagnostic | Pass | Pass |
-| `sort -n`, signed decimal integers | Pass | Stops at `BTI c` (`0xd503245f`) at `__floatsitf+0` in the linked compiler runtime |
+| `sort -n`, signed decimal integers | Pass | Stops at `FMOV D0,X2` (`0x9e670040`) in libgcc's `__floatsitf` |
 | `musl-runtime.c`, calloc/realloc/free and integer fscanf/printf | Pass | Pass |
 
 Pass means all three Xenarch backends match pinned QEMU on stderr, stdout
@@ -27,6 +27,34 @@ the Ubuntu package checksums before extracting the needed `libgcc.a`.
 The RV package supplies the rv64imac/lp64 multilib.
 [RV64 compiler runtime](https://packages.ubuntu.com/noble/gcc-riscv64-unknown-elf) ·
 [AArch64 compiler runtime](https://packages.ubuntu.com/noble-updates/libgcc-13-dev-arm64-cross)
+
+## Minimal static BusyBox
+
+BusyBox 1.36.1 builds from original source with `echo`, `cat` and `cksum`
+enabled. All three match pinned QEMU on RV64 and AArch64 using each Xenarch
+backend. This configuration keeps the shell and networking applets disabled.
+It links musl and uses its generic memory routines on AArch64, as above.
+
+`make busybox-app` also checks the allocator guard. After one heap page is
+replaced by a fixed anonymous `PROT_NONE` mapping, the adjacent page remains
+writable. A write into the guard triggers SIGSEGV under QEMU and the
+corresponding store fault under Xenarch. A cached-block regression checks the
+same permission change at the original guest PC.
+
+Place the following additional archives in `RUNTIME_PACKAGES`, normally
+`build-tools/runtime`. The script verifies their SHA-256 digests.
+
+| Local filename | Source |
+| --- | --- |
+| `busybox-1.36.1.tar.bz2` | [BusyBox release](https://busybox.net/downloads/busybox-1.36.1.tar.bz2) |
+| `rv-uapi.deb` | [Ubuntu RISC-V Linux UAPI headers](https://archive.ubuntu.com/ubuntu/pool/main/c/cross-toolchain-base/linux-libc-dev-riscv64-cross_6.8.0-25.25cross1_all.deb) |
+| `arm-uapi.deb` | [Ubuntu AArch64 Linux UAPI headers](https://archive.ubuntu.com/ubuntu/pool/main/c/cross-toolchain-base/linux-libc-dev-arm64-cross_6.8.0-25.25cross1_all.deb) |
+
+`make busybox-app BUSYBOX_ARGS=--stock-arm` omits the generic-memory
+selection and reproduces the unsupported `DUP V0.16B,W1` instruction
+(`0x4e010c20`) at the entry of musl's AArch64 `memset`. A broader stock
+AArch64 runtime needs SIMD register operations and its corresponding
+memory behavior in addition to the checked ABI transfers.
 
 ## Original adapted cat and TLS regression
 

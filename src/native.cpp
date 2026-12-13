@@ -341,9 +341,8 @@ void NativeCode::Release::operator()(void* mapping) const noexcept {
 
 NativeCode NativeCode::compile(std::span<const FetchResult> block, Machine& machine,
                                std::uint64_t pc) {
-    // Sample a permitted contiguous region. Its address, rights and backing
-    // storage stay fixed throughout this run. Generated guards recheck the
-    // actual effective address before entering it.
+    // Sample a permitted contiguous region. Mapping changes invalidate the
+    // cache before further execution. Every access checks its actual address.
     const auto select = [&](Reg base, std::uint64_t offset, unsigned width,
                             const AddressForm& form, Access access) -> std::optional<Window> {
         if (form.pc_relative) return {};
@@ -357,8 +356,9 @@ NativeCode NativeCode::compile(std::span<const FetchResult> block, Machine& mach
         auto region = regions.upper_bound(address);
         if (region == regions.begin()) return {};
         --region;
-        const auto guest_base = region->first;
-        auto& backing = region->second.bytes;
+        const auto prefix = region->second.guard_prefix;
+        const auto guest_base = region->first + prefix;
+        auto backing = std::span(region->second.bytes).subspan(prefix);
         if ((region->second.permissions & static_cast<unsigned>(access)) == 0 ||
             width > backing.size() || address - guest_base > backing.size() - width) return {};
         return Window{guest_base, backing.size(), backing.data()};

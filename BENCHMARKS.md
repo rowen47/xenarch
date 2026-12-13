@@ -167,3 +167,25 @@ versus 50.74 ms at `f7e613c`, 44.64 ms at the v0.1 tag and 10.13 ms in QEMU.
 The AArch64 graph measured 33.84 ms native (33.42–34.98), 46.39 ms at
 `f7e613c` and 12.94 ms in QEMU. Native kernel medians were 4.94 ms on RV64
 and 6.54 ms on AArch64. The workloads use the existing freestanding ABI.
+
+## Application cache investigation
+
+The first BusyBox checkpoint also measured sbase 0.1 lexical sort on 256
+fixed-seed lines through the standard musl process profile. Each backend
+used the same ELF and file bytes. Five CPU-pinned interleaved samples after
+one warm-up checked output against Python's sorted unique byte lines.
+Reported values are median wall time, including ELF loading and translation.
+
+| Guest | Interpreter | Blocks | Native | Pinned QEMU |
+| --- | ---: | ---: | ---: | ---: |
+| RV64 | 245.98 ms | 147.45 ms | 1,365.82 ms | 9.49 ms |
+| AArch64 | 207.33 ms | 122.21 ms | 1,258.39 ms | 10.83 ms |
+
+The native timings ranged from 1,363.92 to 1,374.47 ms on RV64 and
+1,248.02 to 1,281.43 ms on AArch64. A separate instrumented build counted
+276,055 translations for 837 distinct RV64 PCs and 239,180 for 780
+distinct AArch64 PCs. Replacing existing cache entries accounted for
+274,922 and 238,072 translations, respectively. The cache was recompiling
+hot code, despite 73.0% and 59.4% native instruction coverage. The
+freestanding graph medians in the same run were 35.42 ms (RV64) and
+34.22 ms (AArch64), compared with 34.44 and 33.86 ms at `62022b0`.
