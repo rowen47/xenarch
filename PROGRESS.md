@@ -314,3 +314,10 @@
   `d8a89f5`. The new reservation-entry regression, application probes,
   ASan/UBSan and pinned QEMU suites passed. Lua and SQLite are still
   faster under portable blocks on the measured inputs.
+
+## v0.2.0-experimental release candidate
+
+- Froze implementation at `ec28af7`. The final checkpoint adds release
+  documentation only and reuses the verified sprint test and benchmark results.
+- The [candidate guide](docs/V0.2.md) records the compatibility matrix,
+  reproduction commands, implementation walkthrough, and next milestones.

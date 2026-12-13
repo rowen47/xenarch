@@ -1,4 +1,4 @@
-# Xenarch
+# Xenarch v0.2.0-experimental release candidate
 
 Xenarch runs controlled RV64IM, RV64IMC, and a bounded AArch64 ELF profile on an x86-64 Linux host. It includes a step interpreter and a portable translator that caches blocks of decoded operations. On Linux x86-64, an opt-in native backend emits host machine code for
 register operations, direct control flow and guarded loads and stores. All three
@@ -24,15 +24,15 @@ The opt-in `--linux` process profile provides a startup stack, static TLS,
 explicit arguments and environment, bounded memory mappings, and read-only
 staged inputs. The verified application matrix covers four original sbase
 utilities, including numeric sort with stock musl, and seven applets from
-a minimal static BusyBox build on both architectures. [Process ABI](ABI_SUPPORT.md) · [Application matrix](docs/STATIC_APP.md)
+a minimal static BusyBox build on both architectures. It also runs tested
+paths in upstream Lua 5.4.9 and the SQLite 3.53.4 in-memory library. [Process ABI](ABI_SUPPORT.md) · [Application matrix](docs/STATIC_APP.md)
 
 ## Experimental release
 
-The [release notes and reproduction instructions](RELEASE.md) describe the
-supported execution profiles, optional toolchain, pinned reference corpus,
-cross-compiled C workload and the benchmark commands. The release exercises
-selected upstream architectural tests through a QEMU signature comparison.
-See the [test report](TEST_REPORT.md) for coverage and exclusions.
+Start with the [v0.2 release candidate guide](docs/V0.2.md) for the
+compatibility matrix, dual-architecture demos, static Lua and SQLite,
+and a walkthrough of the execution engine. The [v0.1 release notes](RELEASE.md)
+retain the original baseline and toolchain setup.
 
 ## Project references
 
