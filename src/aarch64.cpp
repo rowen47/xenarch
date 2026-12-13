@@ -147,6 +147,9 @@ std::optional<ir::Operation> decode(std::uint32_t word) {
     const auto rd = reg(field(word, 0, 5));
     const auto rn = reg(field(word, 5, 5));
     const auto rm = reg(field(word, 16, 5));
+    if ((word & 0x1fe0fc00U) == 0x1a000000U) {
+        return CarryArithmetic{rd, rn, rm, width, field(word, 30) != 0, field(word, 29) != 0};
+    }
     if ((word & 0x1f800000U) == 0x11000000U || (word & 0x1f000000U) == 0x0b000000U) {
         return arithmetic(word, width, bits);
     }
@@ -277,6 +280,43 @@ std::optional<ir::Operation> decode(std::uint32_t word) {
     }
     if ((word & 0xffbffc00U) == 0x1e204000U) {
         return ScalarMove{vd, vn, static_cast<std::uint8_t>(field(word, 22) ? 8 : 4)};
+    }
+    if ((word & 0xffa01fe0U) == 0x1e201000U) {
+        const bool wide = field(word, 22) != 0;
+        const auto immediate = field(word, 13, 8);
+        const unsigned fraction_bits = wide ? 52 : 23;
+        const auto bias = wide ? 1023U : 127U;
+        const auto exponent = bias - 3 + ((immediate & 64) == 0 ? 4 : 0) + ((immediate >> 4) & 3);
+        const auto literal = (std::uint64_t{immediate >> 7} << (wide ? 63 : 31)) |
+                             (std::uint64_t{exponent} << fraction_bits) |
+                             (std::uint64_t{immediate & 15} << (fraction_bits - 4));
+        return VectorConstant{vd, static_cast<std::uint8_t>(wide ? 8 : 4), literal};
+    }
+    if ((word & 0xbff8fc00U) == 0x2f00e400U) {
+        const auto immediate = (field(word, 16, 3) << 5) | field(word, 5, 5);
+        std::uint64_t literal{};
+        for (unsigned i = 0; i < 8; ++i) {
+            if ((immediate & (1U << i)) != 0) literal |= std::uint64_t{0xff} << (8 * i);
+        }
+        return VectorConstant{vd, static_cast<std::uint8_t>(field(word, 30) ? 16 : 8), literal};
+    }
+    if ((word & 0xffc0fc00U) == 0x5f405400U) {
+        return LaneShiftLeft{vd, vn, static_cast<std::uint8_t>(field(word, 16, 6))};
+    }
+    const auto fp_bytes = static_cast<std::uint8_t>(field(word, 22) ? 8 : 4);
+    switch (word & 0xffa0fc00U) {
+    case 0x1e200800U: return FpBinary{vd, vn, vm, fp_bytes, FpBinaryKind::multiply};
+    case 0x1e202800U: return FpBinary{vd, vn, vm, fp_bytes, FpBinaryKind::add};
+    case 0x1e203800U: return FpBinary{vd, vn, vm, fp_bytes, FpBinaryKind::subtract};
+    default: break;
+    }
+    if ((word & 0x7fbefc00U) == 0x1e220000U) {
+        return FpFromInteger{vd, fp_bytes, rn, width, field(word, 16) == 0};
+    }
+    if ((word & 0x7fbe0000U) == 0x1e020000U) {
+        const auto scale = static_cast<std::uint8_t>(64 - field(word, 10, 6));
+        if (scale > bits) return {};
+        return FpFromInteger{vd, fp_bytes, rn, width, field(word, 16) == 0, scale};
     }
     if ((word & 0xbffffc00U) == 0x0e010c00U) {
         return VectorDuplicateByte{rn, vd, static_cast<std::uint8_t>(field(word, 30) ? 16 : 8)};

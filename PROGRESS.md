@@ -254,3 +254,21 @@
   the selected signatures, independent lockstep, and the existing app
   matrices passed. Address-hole reuse and wider mapping operations remain
   outside the profile.
+
+## v0.2 AArch64 fractional numeric sorting
+
+- The mapped allocation checkpoint `95058d1` passed hosted CI.
+- Unmodified sbase `sort -n` matched pinned QEMU for integers, fractions,
+  scientific notation, hexadecimal, long decimal and subnormal inputs
+  on both guests across all three backends.
+- Added default-profile scalar FADD, FSUB, FMUL, SCVTF and UCVTF,
+  including fixed-point conversion, scalar/vector constants, D-lane SHL
+  and multiword ADC/SBC carry chains used by libgcc. Floating-point
+  arithmetic executes through checked fallback under the native backend.
+- The optimized and ASan/UBSan application suites passed. AArch64
+  lockstep covered 68 cases and 208 multi-instruction exits. RV64
+  instruction and block comparisons and the 95 adapted signatures passed.
+- Lexical sort remained within the previous native timing ranges. The
+  RV64 graph and combined kernel were 5% and 7% slower than `95058d1`
+  in the paired run. The workspace occupied about 1.5 GiB. See
+  [BENCHMARKS.md](BENCHMARKS.md) for raw sample paths and uncertainty.

@@ -61,7 +61,7 @@ width restrictions and reserved subencodings are checked during decoding.
 
 | Family | Encodings |
 | --- | --- |
-| Arithmetic | ADD/ADDS/SUB/SUBS in immediate, shifted-register and extended-register forms |
+| Arithmetic | ADD/ADDS/SUB/SUBS in immediate, shifted-register and extended-register forms. W/X ADC, ADCS, SBC and SBCS. |
 | Logic and shifts | AND/ANDS, ORR, EOR including immediate masks and shifted-register forms. BIC, ORN, EON, BICS via operand inversion. LSLV, LSRV, ASRV, RORV and immediate aliases of SBFM/UBFM. |
 | Bit and move operations | MOVN, MOVZ, MOVK, SBFM, BFM, UBFM, RBIT, CLZ, EXTR |
 | Multiply and divide | MADD, MSUB, SMADDL, SMSUBL, UMADDL, UMSUBL, SMULH, UMULH, SDIV, UDIV |
@@ -69,7 +69,7 @@ width restrictions and reserved subencodings are checked during decoding.
 | Control | B, BL, B.cond, BR, BLR, RET, CBZ/CBNZ, TBZ/TBNZ |
 | Addresses and memory | ADR, ADRP, integer LDR/STR with unsigned, unscaled, register, pre- or post-index addressing, supported signed loads, integer literal loads, and W/X LDP/STP. Excludes writeback aliases with constrained results. |
 | ABI register transfers | D/Q LDR and STR with unsigned, unscaled, indexed or writeback addressing, and D/Q LDP and STP with offset or writeback |
-| Floating-point and SIMD subset | S/D scalar FMOV, W/S and X/D bit moves, X moves to and from the upper D lane, vector ORR 8B/16B, byte DUP 8B/16B and D-lane UMOV. S/D FCMP and FCMPE accept a register or zero. MRS FPCR reads the default profile, and MRS/MSR FPSR expose cumulative status. |
+| Floating-point and SIMD subset | S/D FMOV including scalar immediates, W/S and X/D bit moves, X moves to and from the upper D lane, vector ORR and byte DUP in 8B/16B forms, D-lane UMOV, D/2D byte-mask MOVI and immediate D SHL. S/D FCMP and FCMPE accept a register or zero. S/D FADD, FSUB and FMUL use default FPCR. SCVTF and UCVTF convert W/X integer or fixed-point inputs to S/D. MRS FPCR reads zero, and MRS/MSR FPSR expose cumulative status. |
 | Exclusives | W/X LDXR, LDAXR, STXR and STLXR. Constrained status/data and status/base aliases are rejected. |
 | Environment | NOP, BRK, SVC #0, MRS/MSR of TPIDR_EL0, CLREX and DMB ISH. BTI, PACIASP and AUTIASP use their architectural hint behavior with guarded pages and pointer authentication absent. |
 
@@ -85,6 +85,10 @@ first store visible if the second faults. Both defer base writeback until
 the transfers complete. Xenarch models ordinary single-threaded RAM and
 does not advertise FEAT_LSE2.
 [Arm A64 reference](https://support.arm.com/documentation/ddi0596/2021-09/Base-Instructions)
+
+Supported arithmetic and conversion use round-to-nearest-even and gradual
+underflow. Scalar arithmetic, constants and conversions use the checked
+execution path for all backends. [Arm floating-point reference](https://support.arm.com/documentation/ddi0487/maa/-Part-A-Arm-Architecture-Introduction-and-Overview/-Chapter-A1-Introduction-to-the-Arm-Architecture/-A1-5-Floating-point-support)
 
 Both architectures use a per-machine reservation for one naturally aligned
 operand. Checked overlapping writes and mapping changes invalidate it. A64

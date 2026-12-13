@@ -1,4 +1,5 @@
 #include "execution.hpp"
+#include "floating.hpp"
 
 #include "xenarch/bits.hpp"
 
@@ -49,10 +50,6 @@ std::uint64_t writeback(std::uint64_t value, ResultWidth width) {
     case ResultWidth::zero32: return value & 0xffffffffU;
     }
     return value;
-}
-
-constexpr std::uint64_t low_mask(unsigned bits) {
-    return bits == 64 ? ~std::uint64_t{0} : (std::uint64_t{1} << bits) - 1;
 }
 
 std::uint64_t modify(std::uint64_t value, const Modifier& modifier, ResultWidth width) {
@@ -134,15 +131,6 @@ std::uint64_t integer(Alu op, std::uint64_t lhs, std::uint64_t rhs, bool word) {
     case Alu::less_unsigned: return word ? (lhs & 0xffffffffU) < (rhs & 0xffffffffU) : lhs < rhs;
     }
     return 0;
-}
-
-// Combine four unsigned 32 x 32 products without a nonstandard wide type.
-std::uint64_t high_product(std::uint64_t lhs, std::uint64_t rhs) {
-    constexpr std::uint64_t mask = 0xffffffffU;
-    const auto low = (lhs & mask) * (rhs & mask);
-    const auto middle_left = (lhs >> 32) * (rhs & mask) + (low >> 32);
-    const auto middle_right = (lhs & mask) * (rhs >> 32) + (middle_left & mask);
-    return (lhs >> 32) * (rhs >> 32) + (middle_left >> 32) + (middle_right >> 32);
 }
 
 std::uint64_t signed_division(std::uint64_t lhs, std::uint64_t rhs, bool remainder) {
@@ -284,6 +272,21 @@ std::optional<Fault> apply(Machine& machine, const Instruction& instruction, uns
             if (!op.modifier.plain()) right = modify(right, op.modifier, op.width);
             const auto value = integer(op.op, left, right, is_32_bit(op.width));
             if (op.flags != FlagWrite::preserve) cpu.nzcv = flags(op.flags, left, right, value, op.width);
+            cpu.set_reg(op.destination.index, writeback(value, op.width));
+        } else if constexpr (std::is_same_v<T, CarryArithmetic>) {
+            const unsigned bits = is_32_bit(op.width) ? 32 : 64;
+            const auto mask = low_mask(bits);
+            const auto sign = std::uint64_t{1} << (bits - 1);
+            const auto left = cpu.reg(op.left.index) & mask;
+            const auto input = cpu.reg(op.right.index);
+            const auto right = (op.subtract ? ~input : input) & mask;
+            const auto sum = (left + right) & mask;
+            const auto value = (sum + ((cpu.nzcv >> 1) & 1U)) & mask;
+            if (op.set_flags) {
+                const bool carry = sum < left || value < sum;
+                const bool overflow = (~(left ^ right) & (left ^ value) & sign) != 0;
+                cpu.nzcv = static_cast<std::uint8_t>(((value & sign) != 0) * 8 + (value == 0) * 4 + carry * 2 + overflow);
+            }
             cpu.set_reg(op.destination.index, writeback(value, op.width));
         } else if constexpr (std::is_same_v<T, ProductQuotient>) {
             const auto right = cpu.reg(op.right.index);
@@ -429,6 +432,16 @@ std::optional<Fault> apply(Machine& machine, const Instruction& instruction, uns
             std::array<std::uint8_t, 16> value{};
             std::fill_n(value.begin(), op.bytes, static_cast<std::uint8_t>(cpu.reg(op.source.index)));
             cpu.vectors[op.vector] = value;
+        } else if constexpr (std::is_same_v<T, VectorConstant>) {
+            std::array<std::uint8_t, 16> value{};
+            put_bytes(std::span(value).first(std::min<unsigned>(op.bytes, 8)), op.bits);
+            if (op.bytes == 16) put_bytes(std::span(value).last(8), op.bits);
+            cpu.vectors[op.destination] = value;
+        } else if constexpr (std::is_same_v<T, LaneShiftLeft>) {
+            std::array<std::uint8_t, 16> value{};
+            const auto bits = little_endian(std::span(cpu.vectors[op.source]).first(8));
+            put_bytes(std::span(value).first(8), bits << op.amount);
+            cpu.vectors[op.destination] = value;
         } else if constexpr (std::is_same_v<T, ScalarMove>) {
             std::array<std::uint8_t, 16> value{};
             std::ranges::copy(std::span(cpu.vectors[op.source]).first(op.bytes), value.begin());
@@ -446,6 +459,17 @@ std::optional<Fault> apply(Machine& machine, const Instruction& instruction, uns
             }
         } else if constexpr (std::is_same_v<T, FpCompare>) {
             compare_float(cpu, op);
+        } else if constexpr (std::is_same_v<T, FpBinary>) {
+            const auto left = little_endian(std::span(cpu.vectors[op.left]).first(op.bytes));
+            const auto right = little_endian(std::span(cpu.vectors[op.right]).first(op.bytes));
+            std::array<std::uint8_t, 16> value{};
+            put_bytes(std::span(value).first(op.bytes), binary_float(left, right, op, cpu.fpsr));
+            cpu.vectors[op.destination] = value;
+        } else if constexpr (std::is_same_v<T, FpFromInteger>) {
+            std::array<std::uint8_t, 16> value{};
+            const auto bits = integer_to_float(cpu.reg(op.source.index), op, cpu.fpsr);
+            put_bytes(std::span(value).first(op.bytes), bits);
+            cpu.vectors[op.destination] = value;
         } else if constexpr (std::is_same_v<T, Exclusive>) {
             const auto address = cpu.reg(op.base.index);
             auto& memory = machine.memory;

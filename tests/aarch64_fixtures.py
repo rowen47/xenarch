@@ -61,8 +61,8 @@ def end(status):
     return [mov(0, status), mov(8, 93), SVC]
 
 
-def write(length):
-    return [mov(0, 1), add(1, 28, 0), mov(2, length), mov(8, 64), SVC]
+def write(length, offset=0):
+    return [mov(0, 1), add(1, 28, offset), mov(2, length), mov(8, 64), SVC]
 
 
 @dataclass(frozen=True)
@@ -166,6 +166,8 @@ def native_cases():
         mov(4, 0x1234), 0xd51bd044, 0xd53bd045, 0xd53bd05f, 0xd51bd05f, 0xd53bd046, *end(0),
     ]), bytes(MEMORY_SIZE))
     yield floating_point_case()
+    yield floating_constants()
+    yield carry_arithmetic()
     yield Case("simd-memory", tuple(setup() + [
         mov(4, 0x7fa7),
         0x4e010c80, 0x0e010c81,             # DUP V0.16B,V1.8B from W4
@@ -234,6 +236,139 @@ def floating_point_case():
     return Case("floating-point-abi", tuple(words), operands.ljust(MEMORY_SIZE, b"\x00"))
 
 
+def floating_constants():
+    instructions = (
+        (0x6f05e4a4, 0xff00ff0000ff00ff, 0xff00ff0000ff00ff),  # MOVI V4.2D, byte mask
+        (0x2f04e424, 0xff000000000000ff, 0),                  # MOVI D4, byte mask
+        (0x1e3f1004, 0xbfc00000, 0),                         # FMOV S4, #-1.5
+        (0x1e681004, 0x3fc0000000000000, 0),                 # FMOV D4, #0.125
+        (0x1e27f004, 0x41f80000, 0),                         # FMOV S4, #31
+        (0x1e77f004, 0xc03f000000000000, 0),                 # FMOV D4, #-31
+        (0x5f7f5484, 0, 0),                                  # SHL D4,D4,#63
+        (0x6f05e4a4, 0xff00ff0000ff00ff, 0xff00ff0000ff00ff),
+        (0x5f405484, 0xff00ff0000ff00ff, 0),                 # SHL D4,D4,#0
+        (0x5f7f5484, 0x8000000000000000, 0),                 # SHL D4,D4,#63
+    )
+    words = setup()
+    for i, (word, _, _) in enumerate(instructions):
+        words.extend((word, 0x3d800384 | i << 10))            # STR Q4,[X28,#16*i]
+    expected = b"".join(struct.pack("<QQ", low, high) for _, low, high in instructions)
+    return Case("floating-constants", tuple(words + write(len(expected)) + end(0)), bytes(MEMORY_SIZE), expected)
+
+
+def carry_arithmetic():
+    def carry(rd, rn, sf=1, subtract=False, flags=True):
+        return 0x1A1F0000 | sf << 31 | subtract << 30 | flags << 29 | rn << 5 | rd
+
+    operands = (MASK, MASK >> 1, 0x11223344ffffffff, 0x998877667fffffff)
+    words = setup() + [mem(4 + i, 28, 8 * i) for i in range(len(operands))]
+    words += [
+        0xeb04009f,                                        # SUBS XZR,X4,X4 sets C.
+        carry(10, 4), carry(11, 5), carry(16, 5, flags=False),
+        carry(12, 31, subtract=True), carry(13, 31, subtract=True, flags=False),
+        0xeb04009f, carry(14, 6, sf=0), carry(15, 7, sf=0),
+        carry(31, 31, sf=0, subtract=True), select(17, 4, 31, 4),
+    ]
+    words += [mem(i, 28, 8 * (i - 10), load=False) for i in range(10, 18)]
+    values = (0, 1 << 63, MASK, MASK, 0, 1 << 31, MASK >> 1, MASK)
+    data = struct.pack("<4Q", *operands).ljust(MEMORY_SIZE, b"\0")
+    return Case("carry-arithmetic", tuple(words + write(64) + end(0)), data, struct.pack("<8Q", *values))
+
+
+def binary_fp(*, wide, kind="multiply"):
+    op = {"multiply": 0x0800, "add": 0x2800, "subtract": 0x3800}[kind]
+    return 0x1e210004 | op | wide << 22                        # S4,S0,S1 or D4,D0,D1
+
+
+def conversion_fp(*, wide, full, signed, fraction=0):
+    scale = (64 - fraction) << 10 if fraction else 1 << 21
+    return 0x1e020004 | full << 31 | wide << 22 | (not signed) << 16 | scale  # SCVTF/UCVTF
+
+
+def floating_arithmetic(name, rows, results=None):
+    output = MEMORY_SIZE // 2
+    assert len(rows) <= MEMORY_SIZE // 32
+    words = setup()
+    for i, (word, left, right) in enumerate(rows):
+        offset = 16 * i
+        wide = (word >> 22) & 1
+        move_in = 0x9e670000 if wide else 0x1e270000
+        move_out = 0x9e660085 if wide else 0x1e260085
+        words.extend((mem(0, 28, offset), mem(1, 28, offset + 8), move_in, move_in | 0x21,
+                      0xd51b443f, word, move_out, 0xd53b4426,
+                      mem(5, 28, output + offset, load=False), mem(6, 28, output + offset + 8, load=False)))
+    data = b"".join(struct.pack("<QQ", left, right) for _, left, right in rows).ljust(MEMORY_SIZE, b"\0")
+    expected = None if results is None else b"".join(struct.pack("<QQ", *row) for row in results)
+    return Case(name, tuple(words + write(16 * len(rows), output) + end(0)), data, expected)
+
+
+def floating_edges():
+    mul_d, mul_s = binary_fp(wide=True), binary_fp(wide=False)
+    cases = (
+        (mul_d, 0x3ff8000000000000, 0xc000000000000000, 0xc008000000000000, 0),  # 1.5 * -2
+        (mul_d, 0x8000000000000000, 0x4000000000000000, 0x8000000000000000, 0),  # -0 * 2
+        (mul_d, 0, 0x7ff0000000000000, 0x7ff8000000000000, 1),                   # Invalid 0 * inf
+        (mul_d, 0x7ff8000000000010, 0xfff0000000000020, 0xfff8000000000020, 1),  # sNaN wins
+        (mul_d, 0x7ff0000000000010, 0xfff0000000000020, 0x7ff8000000000010, 1),  # Left sNaN wins
+        (mul_d, 0x7ff8000000000010, 0xfff8000000000020, 0x7ff8000000000010, 0),  # Left qNaN wins
+        (mul_d, 0x7fefffffffffffff, 0x4000000000000000, 0x7ff0000000000000, 20), # Overflow and inexact
+        (mul_d, 0x0010000000000000, 0x3fe0000000000000, 0x0008000000000000, 0),  # Exact subnormal
+        (mul_d, 0x0010000000000000, 0x3fefffffffffffff, 0x0010000000000000, 24), # Tiny before rounding
+        (mul_d, 1, 0x3fe0000000000000, 0, 24),                                  # Halfway to zero
+        (mul_d, 3, 0x3fe0000000000000, 2, 24),                                  # Halfway rounds up to even
+        (mul_s, 0x3f800001, 0x3fc00000, 0x3fc00002, 16),                        # Normal rounding tie
+        (conversion_fp(wide=True, full=False, signed=True), 0xc0000000, 0, 0xc1d0000000000000, 0),
+        (conversion_fp(wide=False, full=True, signed=True), 1 << 63, 0, 0xdf000000, 0),
+        (conversion_fp(wide=True, full=True, signed=False), MASK, 0, 0x43f0000000000000, 16),
+        (conversion_fp(wide=False, full=False, signed=False), 0x01000001, 0, 0x4b800000, 16),
+    )
+    return floating_arithmetic("floating-edge", [row[:3] for row in cases], [row[3:] for row in cases])
+
+
+def floating_add_edges():
+    add_d = binary_fp(wide=True, kind="add")
+    sub_d = binary_fp(wide=True, kind="subtract")
+    sub_s = binary_fp(wide=False, kind="subtract")
+    cases = (
+        (add_d, 0x3ff0000000000000, 0x3ca0000000000000, 0x3ff0000000000000, 16),
+        (sub_d, 0x3ff0000000000000, 0x3c90000000000000, 0x3ff0000000000000, 16),
+        (sub_d, 0x0010000000000000, 0x000fffffffffffff, 1, 0),
+        (add_d, 0x8000000000000000, 0x8000000000000000, 0x8000000000000000, 0),
+        (sub_d, 0x8000000000000000, 0x8000000000000000, 0, 0),
+        (add_d, 0x7fefffffffffffff, 0x7fefffffffffffff, 0x7ff0000000000000, 20),
+        (sub_d, 0x7ff0000000000000, 0x7ff0000000000000, 0x7ff8000000000000, 1),
+        (sub_d, 0xfff0000000000000, 0x7ff0000000000000, 0xfff0000000000000, 0),
+        (sub_d, 0x3ff0000000000000, 0xfff8000000000042, 0xfff8000000000042, 0),
+        (sub_s, 0x7f7fffff, 0x3f800000, 0x7f7fffff, 16),
+        (conversion_fp(wide=True, full=False, signed=True, fraction=2), 0xfffffffd, 0, 0xbfe8000000000000, 0),
+        (conversion_fp(wide=False, full=True, signed=False, fraction=64), 1, 0, 0x1f800000, 0),
+        (conversion_fp(wide=False, full=False, signed=False, fraction=32), 0xffffffff, 0, 0x3f800000, 16),
+    )
+    return floating_arithmetic("floating-add-edge", [row[:3] for row in cases], [row[3:] for row in cases])
+
+
+def floating_generated(seed, wide):
+    rng = random.Random(seed)
+    width = 64 if wide else 32
+    fraction = 52 if wide else 23
+    rows = []
+    for i in range(16):
+        if i % 4 == 0:
+            full = i % 8 != 0
+            scale = rng.randrange(1, (64 if full else 32) + 1) if i >= 8 else 0
+            word = conversion_fp(wide=wide, full=full, signed=i < 8, fraction=scale)
+        else:
+            word = binary_fp(wide=wide, kind=("multiply", "add", "subtract")[i % 4 - 1])
+        left, right = (rng.getrandbits(width) for _ in range(2))
+        if i % 4 == 1:                                        # Random near the subnormal threshold.
+            left &= (1 << (fraction + 2)) - 1
+            right = (right & ((1 << fraction) - 1)) | ((1022 if wide else 126) << fraction)
+        if i % 4 == 3 and i < 12:                            # Closely spaced operands allow cancellation.
+            right = (left & ~255) | (right & 255)
+        rows.append((word, left, right))
+    return floating_arithmetic(f"floating-generated-{seed:x}-{width}", rows)
+
+
 def writeback_case():
     words = setup() + [add(9, 28, 24), mov(4, 0xff80), mov(5, 0xbeef),
                        add(31, 28, 128), branch(4)]
@@ -258,6 +393,9 @@ def faults():
     data = bytes(MEMORY_SIZE)
     prefix = setup()
     yield Case("illegal", tuple(prefix + [0xffffffff]), data, fault="illegal-instruction")
+    # SCVTF D4,W0,#33 is unallocated for the 32-bit input form.
+    invalid_scale = conversion_fp(wide=True, full=False, signed=True, fraction=33)
+    yield Case("invalid-fp-scale", tuple(prefix + [invalid_scale]), data, fault="illegal-instruction")
     yield Case("breakpoint", tuple(prefix + [0xd4200000]), data, fault="breakpoint")
     yield Case("write-rx", tuple(prefix + [mov(1, 1, 1), mem(0, 1, 0, load=False)]), data,
                fault="store-access-fault")
@@ -294,7 +432,9 @@ def faults():
 def integration(executable, directory):
     import subprocess
     directory.mkdir(parents=True, exist_ok=True)
-    cases = [vector_case(), writeback_case(), *faults()]
+    fault_cases = list(faults())
+    cases = [vector_case(), writeback_case(), carry_arithmetic(), floating_constants(),
+             floating_edges(), floating_add_edges(), *fault_cases]
     for case in cases:
         fixture = directory / (case.name + ".elf")
         fixture.write_bytes(case.elf())
@@ -307,7 +447,7 @@ def integration(executable, directory):
                 assert (result.returncode, result.stdout) == (case.status, case.output), result
             if backend == "native":
                 assert b"native-retired=0\n" not in result.stderr, result
-    print(f"AArch64 arithmetic and writeback vectors and {len(cases) - 2} fault cases passed on all three backends")
+    print(f"AArch64 arithmetic and writeback vectors and {len(fault_cases)} fault cases passed on all three backends")
 
 
 if __name__ == "__main__":

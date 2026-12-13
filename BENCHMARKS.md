@@ -244,3 +244,29 @@ ranges of 36.08–36.58 ms and 34.19–35.06 ms respectively. The AArch64 kernel
 measured 6% slower with ranges of 6.76–7.12 ms and 6.49–6.76 ms. These
 samples do not isolate the source of either difference. Raw freestanding
 samples are in `build/multiarch-workloads/performance.json`.
+
+## Fractional numeric compatibility checkpoint
+
+Repeated lexical sort and both freestanding workload families with the
+same CPU affinity, five rotated samples, checked output and pinned QEMU
+8.2.2. Both Xenarch versions used the same guest binaries. Native at
+`95058d1` is from a fresh build of that commit. Values are median wall-clock
+milliseconds including startup, ELF loading and translation.
+
+| Workload | Guest | Interpreter | Blocks | Native | Native at `95058d1` | v0.1 native | QEMU |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| sbase lexical sort | RV64 | 243.69 | 148.55 | 43.08 | 43.42 | — | 9.47 |
+| sbase lexical sort | AArch64 | 203.53 | 130.94 | 47.57 | 48.47 | — | 10.83 |
+| Paths | RV64 | 784.12 | 196.30 | 40.27 | 38.26 | 46.65 | 10.60 |
+| Paths | AArch64 | 751.64 | 191.33 | 34.40 | 33.79 | — | 13.29 |
+| Sort/matrix/recursive checksum | RV64 | 69.38 | 17.38 | 5.43 | 5.09 | 5.74 | 3.56 |
+| Sort/matrix/recursive checksum | AArch64 | 61.58 | 17.43 | 7.02 | 6.69 | — | 4.16 |
+
+Native lexical sort ranged from 42.76–45.85 ms on RV64 and 46.79–48.91 ms
+on AArch64. All backends preserved retirement counts. Native coverage,
+memory retirements and guard counters matched the prior native executable.
+RV64 graph medians were 5% slower than `95058d1` with overlapping ranges
+of 39.37–40.38 ms and 36.82–40.20 ms. RV64 kernel medians were 7% slower
+with ranges of 5.16–5.60 ms and 4.98–5.12 ms. This run does not isolate the
+cause. The two-way process cache improvement remains visible in lexical
+sort. The lexical timings do not measure the new floating-point fallback.

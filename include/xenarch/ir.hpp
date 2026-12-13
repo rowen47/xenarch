@@ -38,6 +38,7 @@ struct Integer {
     FlagWrite flags{FlagWrite::preserve};
     Modifier modifier{};
 };
+struct CarryArithmetic { Reg destination, left, right; ResultWidth width; bool subtract, set_flags; };
 enum class MulDiv {
     multiply, multiply_high_signed, multiply_high_mixed, multiply_high_unsigned,
     divide_signed, divide_unsigned, remainder_signed, remainder_unsigned
@@ -140,10 +141,21 @@ struct VectorTransfer {
 struct VectorMove { Reg general; std::uint8_t vector, offset, bytes; bool to_vector; };
 struct VectorDuplicateByte { Reg source; std::uint8_t vector, bytes; };
 struct VectorOr { std::uint8_t destination, left, right, bytes; };
+struct VectorConstant { std::uint8_t destination, bytes; std::uint64_t bits; };
+struct LaneShiftLeft { std::uint8_t destination, source, amount; };
 struct ScalarMove { std::uint8_t destination, source, bytes; };
 enum class FpRegisterAccess : std::uint8_t { read_control, read_status, write_status };
 struct FpRegister { Reg general; FpRegisterAccess access; };
 struct FpCompare { std::uint8_t left, right, bytes; bool zero, signal_all_nans; };
+enum class FpBinaryKind : std::uint8_t { multiply, add, subtract };
+struct FpBinary { std::uint8_t destination, left, right, bytes; FpBinaryKind kind; };
+struct FpFromInteger {
+    std::uint8_t destination, bytes;
+    Reg source;
+    ResultWidth width;
+    bool signed_input;
+    std::uint8_t fraction_bits{};
+};
 struct Exclusive {
     Reg result, base, data;
     std::uint8_t bytes;
@@ -152,9 +164,10 @@ struct Exclusive {
     bool check_store_on_match_only{};
 };
 enum class Effect { fence, environment_call, breakpoint, clear_exclusive };
-using Operation = std::variant<Integer, ProductQuotient, MultiplyAdd, Insert, BitField, PcRelative,
+using Operation = std::variant<Integer, CarryArithmetic, ProductQuotient, MultiplyAdd, Insert, BitField, PcRelative,
                                Load, Store, Pair, Branch, FlagBranch, TestBranch, Select, Jump, ThreadPointer,
-                               BitTransform, VectorTransfer, VectorMove, VectorDuplicateByte, VectorOr, ScalarMove, FpRegister, FpCompare,
+                               BitTransform, VectorTransfer, VectorMove, VectorDuplicateByte, VectorOr, VectorConstant,
+                               LaneShiftLeft, ScalarMove, FpRegister, FpCompare, FpBinary, FpFromInteger,
                                Exclusive, FlagCompare, ExtractPair, Effect>;
 
 }

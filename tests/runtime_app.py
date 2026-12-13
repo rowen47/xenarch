@@ -90,6 +90,10 @@ def inputs(directory):
         "payload.bin": bytes(range(256)) * 9,
         "number.txt": b"42 citrus\n",
         "numbers.txt": b"23\n5\n-11\n",
+        "fractions.txt": b"6.25\n-2.5\n4e-2\n-1e2\n0.1\n",
+        "hexadecimal.txt": b"0x1.ffp2\n0x1.1p-2\n-0x1.fp0\n",
+        "long-decimal.txt": b"1.0000000000000000003\n1.0000000000000000001\n-9999999999999999999.5\n",
+        "subnormal-decimal.txt": b"2.5e-310\n1e-320\n-1e-315\n",
     }
     staging = []
     for name, data in files.items():
@@ -100,11 +104,13 @@ def inputs(directory):
 
 
 def scenarios():
+    numeric_inputs = ("numbers", "fractions", "hexadecimal", "long-decimal", "subnormal-decimal")
+    numeric_sort = [(("-n", name + ".txt"), 0) for name in numeric_inputs]
     return {
         "cat": [(("-u", "--", "payload.bin", "other.txt"), 0), (("missing", "other.txt"), 1)],
         "cksum": [(("payload.bin", "other.txt"), 0), (("missing",), 1)],
         "wc": [(("-lwc", "lines.txt", "other.txt"), 0), (("missing",), 1)],
-        "sort": [(("-ru", "lines.txt"), 0), (("-c", "lines.txt"), 1), (("-n", "numbers.txt"), 0)],
+        "sort": [(("-ru", "lines.txt"), 0), (("-c", "lines.txt"), 1), *numeric_sort],
         "runtime": [(("number.txt",), 0)],
         "stock-memory": [((), 0)],
         "anonymous-remap": [((), 0)],

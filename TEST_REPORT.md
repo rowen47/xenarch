@@ -238,3 +238,22 @@ signaling NaNs, signed zero, subnormals, infinity, and both scalar widths.
   data, plus a repeat native access to the unmapped old address at the
   same guest PC. Optimized and ASan/UBSan runs passed 40,351 assertions
   each on the interpreter and portable blocks and 40,360 on native.
+
+## Fractional numeric sorting
+
+- The original sbase utility matched pinned QEMU on signed integers,
+  fractional and exponential values, hexadecimal values, long decimal
+  strings and subnormals in optimized and ASan/UBSan builds. Local leak
+  detection was disabled. All three backends and both guests passed.
+- AArch64 compared 68 pinned QEMU cases, 3,530 retirements, 208 multi-step
+  native exits, five guards and 12 faults. Independent vectors cover byte
+  mask constants, scalar upper-lane clearing, carry and borrow, inexact
+  rounding, exact and tiny-before-rounding subnormals, signed zero,
+  overflow, signaling-NaN priority, cancellation, and scaled conversion
+  validity. Generated tests compare result bytes and cumulative FPSR.
+  A separate native CLI run used `floating_generated` with seeds
+  `0x7210`–`0x728f` at each width. All 4,096 result/FPSR pairs matched QEMU.
+- RV64 retained 76 instruction comparisons per tested backend, 41
+  native block cases and 95 adapted architectural signatures. Both
+  compiled workload oracles, reservation sequences and existing applet
+  scenarios passed.

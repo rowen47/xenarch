@@ -15,15 +15,15 @@ zero fills. No application or libc source is changed.
 | `wc -lwc`, multiple text files and missing file | Pass | Pass |
 | `sort -ru` and `sort -c`, lexical sort and disorder diagnostic | Pass | Pass |
 | `sort -n`, signed decimal integer fixture | Pass | Pass |
+| `sort -n`, fractional, hexadecimal, long-decimal and subnormal fixtures | Pass | Pass |
 | `musl-runtime.c`, calloc/realloc/free, mapped-object growth and integer fscanf/printf | Pass | Pass |
 | Stock `memcpy` and `memset`, 26 lengths at 16 offsets | Pass | Pass |
 | Anonymous `mremap`, failure preservation, shrink and in-place regrowth | Pass | Pass |
 
 Pass means all three Xenarch backends match pinned QEMU on stderr, stdout
-and status. The table covers the listed invocations. The AArch64 numeric
-fixture uses libgcc for intermediate arithmetic and Xenarch for the ABI
-moves and final scalar comparison. A fractional and exponential fixture
-still reaches `MOVI V2.2D,#0` (`0x6f00e402`) in musl's decimal parser.
+and status. The table covers the listed invocations. Musl and libgcc
+provide the software quad-precision operations. Xenarch executes the
+integer carry chains and the required binary32 and binary64 instructions.
 
 The optional target expects `rv-compiler.deb` and `arm-libgcc.deb` under
 `build-tools/runtime` (`RUNTIME_PACKAGES` overrides it). The runner verifies

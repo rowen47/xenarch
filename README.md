@@ -23,8 +23,8 @@ The hello fixture prints `hello from RV64I` and exits with status 42. Tracing an
 The opt-in `--linux` process profile provides a startup stack, static TLS,
 explicit arguments and environment, bounded memory mappings, and read-only
 staged inputs. The verified application matrix covers four original sbase
-utilities and four applets from a minimal static BusyBox build on both
-architectures. [Process ABI](ABI_SUPPORT.md) · [Application matrix](docs/STATIC_APP.md)
+utilities, including numeric sort with stock musl, and four applets from
+a minimal static BusyBox build on both architectures. [Process ABI](ABI_SUPPORT.md) · [Application matrix](docs/STATIC_APP.md)
 
 ## Experimental release
 
