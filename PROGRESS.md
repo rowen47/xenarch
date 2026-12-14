@@ -388,3 +388,19 @@
 - Proceed to final release acceptance with the verified adaptive engine.
   Future dispatch work should reduce native calls or cache probes before
   adding another batching path. See the [successor measurements](BENCHMARKS.md#bounded-successor-dispatch-experiment).
+
+## v0.3.0-experimental release candidate
+
+- Reviewed promotion, demotion, adaptive resource accounting, mapping
+  dependencies and executable-page lifetime, PC publication, retirement,
+  reservations, tracing and the C++ embedding contract. The review found no
+  release-blocking defect. The executor is unchanged from `18776a5`.
+- Ran the documented RV64 and AArch64 adaptive examples and compiled and ran
+  the static-library stepping example. The CLI binary matches the verified
+  `735fa8a` build. Reused the optimized, sanitizer, application and pinned QEMU
+  results for the unchanged engine.
+- Checked tracked file types, credential patterns and machine-specific
+  paths. Optional toolchains and generated outputs remain under ignored
+  build directories. Reviewed the project license and upstream attribution.
+- Await owner approval for integration, tagging and publication. The
+  [candidate guide](docs/V0.3.md) records current support and reproduction.
