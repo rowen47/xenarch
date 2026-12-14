@@ -339,5 +339,21 @@
   executable setup) versus 31 (0.12 ms) for paths. Lua attempted 12,801
   compilations. Full-cache clears invalidated 16,943 SQLite native blocks
   and 8,708 Lua native blocks. Results are in `build/v03-baseline-profile.json`.
-- Next, defer cold compilation and retain translations across unrelated
-  mapping changes. Hardware counters are unavailable on this host.
+- Hardware counters are unavailable on this host.
+
+## v0.3 adaptive execution
+
+- Added hot-block promotion with bounded compilation and executable memory,
+  guard-based demotion, selective native invalidation across data mapping
+  changes, and an experimental static C++ library. The interpreter is still
+  the default.
+- Optimized and ASan/UBSan regressions matched across the four backends.
+  Pinned QEMU verification covered adaptive exits and precise faults, retained
+  reservations, 95 selected RV64 signatures, and both guests' C, sbase,
+  BusyBox, Lua and SQLite fixtures.
+- The matched benchmark selected 64 visits. Versus v0.2 native, adaptive
+  cut RV64 Lua from 80.80 to 17.90 ms and SQLite from 163.05 to 21.11 ms.
+  Paths still favors eager native. The next implementation task is to
+  isolate the cost of short native exits on Paths and measure a safe reduction
+  in dispatch transitions. Cache scans and portable execution remain visible
+  on long-running applications. See [benchmark methodology and ranges](BENCHMARKS.md#v03-adaptive-execution).

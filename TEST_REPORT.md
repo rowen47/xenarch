@@ -314,3 +314,22 @@ The freestanding load path and instruction execution are unchanged.
   lockstep and 95 architectural signature results. Benchmarks also use
   baseline measurements. Hosted CI for this local candidate is pending
   the separately authorized push.
+
+## v0.3 adaptive execution
+
+- Optimized and ASan/UBSan suites each passed 40,495 interpreter, 40,497
+  portable-block, 40,509 native and 40,524 adaptive assertions. Each ran 96
+  CLI fixtures, 10 QEMU process comparisons and 13 AArch64 fault cases.
+  LeakSanitizer was disabled locally.
+- The pinned QEMU suites checked 17,205 RV64 native single steps, 50 RV64
+  block-exit runs and 86 AArch64 cases. Adaptive cases checked compressed
+  instruction PCs, seeded RV64 M loops, memory writes, budget boundaries
+  and an RV64 guard exit before an unmapped load fault.
+- All four backends matched 95 signatures from the pinned RV64 architectural
+  test suite. The current ISA profile excludes 16 of the supplied cases.
+  Both architectures matched pinned QEMU for reservation and exclusive
+  operations and the dual-target C workload results.
+- Previously built upstream sbase utilities, all seven configured BusyBox
+  applets, Lua and SQLite in-memory fixtures matched pinned QEMU on both
+  guests and all four backends in optimized and sanitized builds. See the
+  [application matrix](docs/STATIC_APP.md) for invocation limits.

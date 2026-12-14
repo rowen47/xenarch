@@ -51,7 +51,7 @@ def main(executable, rv_qemu, arm_qemu, directory):
         program.chmod(0o700)
         commands = [[qemu, "-cpu", cpu, program]]
         commands.extend([executable, "--backend", backend, program]
-                        for backend in ("interpreter", "blocks", "native"))
+                        for backend in ("interpreter", "blocks", "native", "adaptive"))
         for command in commands:
             result = subprocess.run(command, capture_output=True, timeout=10)
             assert (result.returncode, result.stdout, result.stderr) == (0, expected, b""), result

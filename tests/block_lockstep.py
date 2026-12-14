@@ -70,7 +70,7 @@ def memory_word(word):
     return quadrant in (0, 2) and (word >> 13) in (2, 3, 6, 7)
 
 
-def compare(case, budget, probe, qemu, directory):
+def compare(case, budget, probe, qemu, directory, mode):
     mixed = isinstance(case, MixedCase)
     chunks = case.chunks() if mixed else [(4, word) for word in case.words()]
     words, code = {}, bytearray()
@@ -80,7 +80,7 @@ def compare(case, budget, probe, qemu, directory):
     fixture = directory / f"{case.name}-{budget}.elf"
     fixture.write_bytes(elf_text(code, case.data(), compressed=mixed))
     fixture.chmod(0o700)
-    call = subprocess.run([probe, fixture, str(DATA), str(MEMORY_SIZE), str(budget), "native-blocks"],
+    call = subprocess.run([probe, fixture, str(DATA), str(MEMORY_SIZE), str(budget), mode],
                           capture_output=True, check=True, timeout=10)
     initial, *events, final = [json.loads(line) for line in call.stdout.splitlines()]
     checkpoints = defaultdict(list)
@@ -102,6 +102,10 @@ def compare(case, budget, probe, qemu, directory):
     assert (final["native_retired"], final["native_memory_retired"]) == (previous, previous_memory)
     if case.name in ("write-permission-transition", "read-unmapped-transition"):
         assert guards == 1 and final["native_memory_retired"] > 0, final
+    if mode == "adaptive-blocks":
+        assert multi and events[0]["retired"] > events[0]["native_retired"], events
+    if case.name == "adaptive-guard":
+        assert guards == 1 and final["fault"] == {"cause": "load-access-fault", "value": DATA - 8}, final
     assert budget == final["retired"] or final["fault"] or final["exit"] is not None, final
 
     with reference(qemu, fixture, directory, "rv64,c=true" if mixed else CPU) as (rsp, process):
@@ -177,10 +181,24 @@ def main(probe, qemu, directory):
     directory.mkdir(parents=True, exist_ok=True)
     totals = defaultdict(int)
     cases = {}
-    for case, budget in corpus():
-        name = f"{case.name}-{budget}"
+    fixtures = list(corpus())
+    native = [(case, budget, "native-blocks") for case, budget in fixtures]
+    adaptive = [(case, budget, "adaptive-blocks") for case, budget in fixtures
+                if (case.name == "cached-budget" and budget in (45, 1024)) or
+                (case.name == "mixed-width-loop" and budget in (23, 1024))]
+    guard = Case("adaptive-guard", (
+        addi(5, 31, 8), jal(0, 4), immediate(0x03, 6, 3, 5, 0), addi(5, 5, -8), jal(0, -8),
+    ), terminal=True)
+    adaptive.append((guard, 1024, "adaptive-blocks"))
+    for seed in range(0x58454e01, 0x58454e05):
+        body = generated_m(seed).body[:96]
+        loop = (*body, addi(7, 7, -1), branch(1, 7, 0, -4 * (len(body) + 1)))
+        case = Case(f"adaptive-m-{seed:08x}", (addi(7, 0, 6), *loop), seed)
+        adaptive.append((case, 512 + (seed & 0x3f), "adaptive-blocks"))
+    for case, budget, mode in native + adaptive:
+        name = f"{case.name}-{budget}" + ("-adaptive" if mode == "adaptive-blocks" else "")
         try:
-            cases[name] = compare(case, budget, probe, qemu, directory)
+            cases[name] = compare(case, budget, probe, qemu, directory, mode)
         except AssertionError as error:
             report = {"case": name, "budget": budget, "mismatch": error.args}
             (directory / "mismatch.json").write_text(json.dumps(report, indent=2) + "\n")

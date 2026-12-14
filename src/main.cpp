@@ -16,7 +16,8 @@ bool number(std::string_view text, std::uint64_t& value) {
 }
 
 void usage(std::ostream& output) {
-    output << "Usage: xenarch [--backend interpreter|blocks|native] [--trace] [--stats] [--profile]\n"
+    output << "Usage: xenarch [--backend interpreter|blocks|native|adaptive] [--trace] [--stats] [--profile]\n"
+              "               [--hot-threshold N]\n"
               "               [--max-instructions N] [--max-output N]\n"
               "               [--linux [--env NAME=VALUE] [--file GUEST HOST]] ELF [ARG ...]\n";
 }
@@ -80,6 +81,7 @@ int main_run(int argc, char** argv) {
             if (backend == "blocks") options.backend = xenarch::Backend::blocks;
             else if (backend == "interpreter") options.backend = xenarch::Backend::interpreter;
             else if (backend == "native") options.backend = xenarch::Backend::native;
+            else if (backend == "adaptive") options.backend = xenarch::Backend::adaptive;
             else {
                 usage(std::cerr);
                 return 125;
@@ -89,15 +91,17 @@ int main_run(int argc, char** argv) {
         } else if (!positional && arg == "--profile") {
             options.profile = &profile;
             stats = true;
-        } else if (!positional && (arg == "--max-instructions" || arg == "--max-output")) {
+        } else if (!positional && (arg == "--max-instructions" || arg == "--max-output" || arg == "--hot-threshold")) {
             std::uint64_t value{};
             if (++index == argc || !number(argv[index], value) ||
-                (arg == "--max-output" && value > xenarch::default_output_limit)) {
+                (arg == "--max-output" && value > xenarch::default_output_limit) ||
+                (arg == "--hot-threshold" && (value == 0 || value > 0xffffffffU))) {
                 usage(std::cerr);
                 return 125;
             }
             if (arg == "--max-instructions") options.instruction_limit = value;
-            else options.output_limit = static_cast<std::size_t>(value);
+            else if (arg == "--max-output") options.output_limit = static_cast<std::size_t>(value);
+            else options.adaptive.hot_threshold = static_cast<std::uint32_t>(value);
         } else if (!image_path && (positional || !arg.starts_with('-'))) {
             image_path = argv[index];
             if (linux_process) process.arguments.push_back(std::filesystem::path(image_path).filename().string());
@@ -148,7 +152,7 @@ int main_run(int argc, char** argv) {
     }
     if (stats) {
         std::cerr << "retired=" << result.retired << '\n';
-        if (options.backend == xenarch::Backend::native) {
+        if (options.backend == xenarch::Backend::native || options.backend == xenarch::Backend::adaptive) {
             std::cerr << "native-retired=" << result.native_retired << '\n'
                       << "native-memory-retired=" << result.native_memory_retired << '\n'
                       << "native-guard-misses=" << result.native_guard_misses << '\n';
@@ -171,7 +175,8 @@ int main_run(int argc, char** argv) {
                   << "emitted-register-loads=" << profile.register_loads << '\n'
                   << "emitted-register-stores=" << profile.register_stores << '\n'
                   << "native-samples=" << profile.native_samples << '\n'
-                  << "native-sample-ns=" << profile.native_sample_ns << '\n';
+                  << "native-sample-ns=" << profile.native_sample_ns << '\n'
+                  << "guarded-demotions=" << profile.guarded_demotions << '\n';
     }
     switch (result.stop) {
     case xenarch::Stop::exited: return result.exit_status;

@@ -172,11 +172,11 @@ def run_suite(executable, output_dir):
             name, result.returncode, result.stderr, result.stdout[:80])
         assert (result.stderr == stderr if exact_stderr else stderr in result.stderr), (
             name, result.stderr)
-        for backend in ("blocks", "native"):
+        for backend in ("blocks", "native", "adaptive"):
             alternate = subprocess.run([executable, "--backend", backend, *options, fixture],
                                        capture_output=True, timeout=10)
             stderr_output = alternate.stderr
-            if backend == "native" and "--stats" in options:
+            if backend in ("native", "adaptive") and "--stats" in options:
                 lines = stderr_output.splitlines(keepends=True)
                 counts = [line for line in lines if line.startswith(b"native-retired=")]
                 assert len(counts) == 1
@@ -185,7 +185,7 @@ def run_suite(executable, output_dir):
                 stderr_output = b"".join(line for line in lines if not line.startswith(b"native-"))
             assert (alternate.returncode, alternate.stdout, stderr_output) == (
                 result.returncode, result.stdout, result.stderr), (name, backend, alternate.stderr)
-        cases += 3
+        cases += 4
         if differential and qemu:
             fixture.chmod(fixture.stat().st_mode | 0o100)  # qemu-user requires execute permission.
             reference = subprocess.run([qemu, fixture], capture_output=True, timeout=10)

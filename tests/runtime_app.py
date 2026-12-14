@@ -14,7 +14,7 @@ from static_app import build_runtime, sources
 
 RV_COMPILER = "47d4670801c391c65513e2002a19280c6bbdba158f5a467ac5100bff813de0e3"
 ARM_LIBGCC = "e580b964106811c952a0fe39401b36518ca4e651a0306b8d8a9e48cfeb5abc2c"
-BACKENDS = ("interpreter", "blocks", "native")
+BACKENDS = ("interpreter", "blocks", "native", "adaptive")
 
 
 def verify_archive(path, expected):
@@ -150,7 +150,7 @@ def main(executable, rv_qemu, arm_qemu, archives, packages, directory):
         for name, source in programs:
             fixture = build(name, source, libgcc, scalar_memory=False)
             verify(executable, qemu, target, fixture, staging, cases[name])
-            print(f"{target.arch}: {name} matched pinned QEMU on all three backends", flush=True)
+            print(f"{target.arch}: {name} matched pinned QEMU on all four backends", flush=True)
 
 
 if __name__ == "__main__":

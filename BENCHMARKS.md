@@ -313,3 +313,72 @@ For example, an instrumented Lua run at `3a42b4c` translated 12,801 RV64
 and 10,918 AArch64 blocks. The final application runs counted roughly
 6,000–10,400 native guard exits per workload. Translation and guard costs
 in these processes merit separate investigation.
+
+## v0.3 adaptive execution
+
+Matched GCC 13.3 `-O2 -g` builds ran the same guest ELFs on CPU 8 of an
+i7-14700HX. The v0.2 binary matches the release acceptance hash. The runner
+verifies both QEMU 8.2.2 hashes, checks stdout and success status against QEMU,
+and checks equal guest retirement across Xenarch modes. The values below are
+median milliseconds and sample ranges from seven rotated samples after warm-up.
+They include startup, translation and guest execution. Timing and profiling
+are separate runs. The sustained Lua script adds 6,000 iterations combining
+floating-point operations, table access and branches. SQLite exercises
+allocation, queries and transactions, and sort uses 256 seeded records.
+
+| Workload | Interpreter | Blocks | Native | Adaptive | v0.2 native | QEMU |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| RV64 paths | 770.18 [762.42–777.93] | 183.74 [181.39–185.94] | 34.33 [33.98–34.96] | 39.24 [38.98–39.93] | 32.70 [32.50–34.17] | 10.07 [10.02–10.23] |
+| RV64 kernels | 69.11 [68.60–69.95] | 17.74 [17.64–18.18] | 4.80 [4.57–5.93] | 4.90 [4.76–5.02] | 4.74 [4.60–4.82] | 3.15 [3.11–3.33] |
+| RV64 lua | 31.43 [30.87–33.57] | 24.66 [24.33–25.45] | 55.60 [54.29–62.09] | 17.90 [17.37–18.25] | 80.80 [79.06–82.30] | 23.40 [22.85–24.01] |
+| RV64 lua-sustained | 223.97 [223.49–224.45] | 106.76 [105.98–107.45] | 59.95 [59.70–60.14] | 33.05 [32.76–33.36] | 92.66 [91.57–93.05] | 23.92 [23.69–24.22] |
+| RV64 sqlite | 28.03 [27.78–30.01] | 24.22 [23.89–30.17] | 129.29 [127.56–139.03] | 21.11 [20.85–21.44] | 163.05 [161.32–175.38] | 41.36 [41.09–42.41] |
+| RV64 sort | 241.42 [240.21–249.38] | 148.83 [147.78–151.80] | 40.52 [40.13–42.23] | 40.10 [39.76–40.52] | 41.64 [41.04–42.97] | 9.07 [9.02–9.42] |
+| AArch64 paths | 752.28 [750.03–758.17] | 191.72 [191.35–192.76] | 36.08 [35.88–36.88] | 37.73 [37.44–37.95] | 32.91 [32.64–33.65] | 12.68 [12.56–12.76] |
+| AArch64 kernels | 61.27 [61.02–61.42] | 18.00 [17.93–18.40] | 6.70 [6.54–6.95] | 6.62 [6.46–6.77] | 6.44 [6.31–6.57] | 3.89 [3.80–4.00] |
+| AArch64 lua | 26.90 [26.75–27.11] | 20.52 [20.36–20.75] | 42.64 [42.20–43.10] | 16.15 [15.83–16.54] | 64.42 [64.23–65.13] | 25.55 [24.81–25.96] |
+| AArch64 lua-sustained | 114.50 [114.02–115.25] | 54.44 [54.20–54.93] | 55.81 [55.44–56.85] | 31.56 [31.27–31.86] | 82.74 [82.17–83.21] | 26.52 [25.98–26.79] |
+| AArch64 sqlite | 24.35 [24.21–24.84] | 21.02 [20.95–21.26] | 115.12 [114.58–115.45] | 19.37 [18.89–19.59] | 145.89 [145.13–146.95] | 47.57 [46.94–47.72] |
+| AArch64 sort | 202.49 [200.24–203.42] | 134.51 [133.51–135.41] | 45.08 [44.90–45.71] | 45.92 [45.62–53.40] | 45.99 [44.90–46.30] | 10.40 [10.32–10.64] |
+
+Three-sample trials of thresholds 4, 16 and 64 favored 64 for both Lua and
+SQLite and kept the kernel variation under 0.3 ms. In the final RV64 SQLite
+profile, 34 mapping changes remained. Selective invalidation reduced native
+entries discarded after mapping changes from 16,943 in the original cache
+to 1,206 in eager native. Adaptive lowered that to two and reduced native
+attempts from 27,468 in the original cache to 157. Of eager native's 73.75 ms
+in compilation in the final run, 50.85 ms was in executable setup. Adaptive
+spent 0.62 ms compiling and emitted 34 KB of host instructions versus 6.05 MB
+eagerly. Both modes had 74,050 decoded-cache hits and 20,438 misses, including
+18,229 replacements. Adaptive reduced SQLite guard exits from 9,650 to 283
+and used the portable path on 89,395 entries.
+
+The RV64 graph spent only 0.13 ms compiling and dispatched 6.18 million
+generated prefixes of roughly three guest instructions apiece. A matched
+dispatcher-layout experiment improved adaptive graph timing from 49.49 to
+42.39 ms on RV64 and from 40.07 to 37.66 ms on AArch64. Eager native still
+won on the graph and remained about 5% slower than the release on RV64 and
+10% slower on AArch64 in the final run. Reduced dispatcher crossings and
+lowering frequently used portable instructions remain candidates for
+investigation. The sampled prefix timings include the call and the generated
+body. Emitted register access counts describe static code, and do not measure
+dynamic host instructions. Raw timing ranges capture this run's variation
+only. They do not measure hardware-counter variation, fully warmed in-process
+execution, or performance across hosts. QEMU uses a different user-mode
+implementation and fewer input restrictions.
+
+Provision the pinned tools described in [the release guide](docs/V0.2.md),
+then build fixtures with `make multiarch-workloads runtime-app lua-app sqlite-app`.
+Build v0.2 from its tag into a separate workspace-local directory with the
+same compiler and flags. On this host the release executable was
+`build-acceptance-a/xenarch`.
+
+```sh
+PYTHONPATH=tests taskset -c 8 python3 tools/benchmark_adaptive.py \
+  build/xenarch build-acceptance-a/xenarch \
+  build-tools/qemu/usr/bin/qemu-riscv64 build-tools/qemu-arm/usr/bin/qemu-aarch64 \
+  build build/v03-adaptive-final.json --samples 7 --threshold 64
+```
+
+The optional threshold experiment used `--samples 3 --threshold 4
+--threshold 16 --threshold 64`, with output in `build/v03-adaptive-trials.json`.

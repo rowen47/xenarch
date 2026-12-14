@@ -7,13 +7,17 @@ BASE_CXXFLAGS := -std=c++20 -Wall -Wextra -Wpedantic -Wconversion -Wsign-convers
 CORE := $(patsubst src/%.cpp,$(BUILD)/src/%.o,$(filter-out src/main.cpp,$(wildcard src/*.cpp)))
 OBJECTS := $(CORE) $(BUILD)/src/main.o $(BUILD)/tests/core.o $(BUILD)/tests/lockstep_probe.o
 
-.PHONY: all test sanitize
+.PHONY: all lib test sanitize
 all: $(BUILD)/xenarch
+lib: $(BUILD)/libxenarch.a
 
 $(BUILD)/xenarch: $(CORE) $(BUILD)/src/main.o
 	$(CXX) $(LDFLAGS) $^ $(LDLIBS) -o $@
 
-$(BUILD)/core-tests: $(CORE) $(BUILD)/tests/core.o
+$(BUILD)/libxenarch.a: $(CORE)
+	$(AR) rcs $@ $^
+
+$(BUILD)/core-tests: $(BUILD)/tests/core.o $(BUILD)/libxenarch.a
 	$(CXX) $(LDFLAGS) $^ $(LDLIBS) -o $@
 
 $(BUILD)/%.o: %.cpp
@@ -24,6 +28,7 @@ test: $(BUILD)/xenarch $(BUILD)/core-tests
 	$(BUILD)/core-tests
 	$(BUILD)/core-tests blocks
 	$(BUILD)/core-tests native
+	$(BUILD)/core-tests adaptive
 	$(PYTHON) tests/integration.py $(BUILD)/xenarch $(BUILD)/fixtures
 	$(PYTHON) tests/aarch64_fixtures.py $(BUILD)/xenarch $(BUILD)/aarch64-fixtures
 

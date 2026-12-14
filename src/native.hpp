@@ -16,6 +16,17 @@ struct NativeCode {
     std::size_t instructions{};
     std::uint32_t memory_mask{};
     unsigned memory_instructions{};
+    std::size_t mapped_bytes{};
+    struct Dependency { std::uint64_t base, version; };
+    std::vector<Dependency> dependencies;
+
+    bool valid_for(const Memory& memory) const {
+        for (const auto& dependency : dependencies) {
+            const auto region = memory.regions_.find(dependency.base);
+            if (region == memory.regions_.end() || region->second.version != dependency.version) return false;
+        }
+        return true;
+    }
 
     // Execute the prefix until it completes or a memory guard requests fallback.
     std::size_t execute(Cpu& cpu) const {
@@ -32,7 +43,8 @@ struct NativeCode {
 #endif
     }
     static NativeCode compile(std::span<const FetchResult> block, Machine& machine,
-                              std::uint64_t pc, TranslationProfile* profile = nullptr);
+                              std::uint64_t pc, TranslationProfile* profile,
+                              std::size_t executable_limit);
 };
 
 }
