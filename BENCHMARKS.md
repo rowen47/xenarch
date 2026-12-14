@@ -313,3 +313,145 @@ For example, an instrumented Lua run at `3a42b4c` translated 12,801 RV64
 and 10,918 AArch64 blocks. The final application runs counted roughly
 6,000–10,400 native guard exits per workload. Translation and guard costs
 in these processes merit separate investigation.
+
+## v0.3 adaptive execution
+
+Matched GCC 13.3 `-O2 -g` builds ran the same guest ELFs on CPU 8 of an
+i7-14700HX. The v0.2 binary matches the release acceptance hash. The runner
+verifies both QEMU 8.2.2 hashes, checks stdout and success status against QEMU,
+and checks equal guest retirement across Xenarch modes. The values below are
+median milliseconds and sample ranges from seven rotated samples after warm-up.
+They include startup, translation and guest execution. Timing and profiling
+are separate runs. The sustained Lua script adds 6,000 iterations combining
+floating-point operations, table access and branches. SQLite exercises
+allocation, queries and transactions, and sort uses 256 seeded records.
+
+| Workload | Interpreter | Blocks | Native | Adaptive | v0.2 native | QEMU |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| RV64 paths | 770.18 [762.42–777.93] | 183.74 [181.39–185.94] | 34.33 [33.98–34.96] | 39.24 [38.98–39.93] | 32.70 [32.50–34.17] | 10.07 [10.02–10.23] |
+| RV64 kernels | 69.11 [68.60–69.95] | 17.74 [17.64–18.18] | 4.80 [4.57–5.93] | 4.90 [4.76–5.02] | 4.74 [4.60–4.82] | 3.15 [3.11–3.33] |
+| RV64 lua | 31.43 [30.87–33.57] | 24.66 [24.33–25.45] | 55.60 [54.29–62.09] | 17.90 [17.37–18.25] | 80.80 [79.06–82.30] | 23.40 [22.85–24.01] |
+| RV64 lua-sustained | 223.97 [223.49–224.45] | 106.76 [105.98–107.45] | 59.95 [59.70–60.14] | 33.05 [32.76–33.36] | 92.66 [91.57–93.05] | 23.92 [23.69–24.22] |
+| RV64 sqlite | 28.03 [27.78–30.01] | 24.22 [23.89–30.17] | 129.29 [127.56–139.03] | 21.11 [20.85–21.44] | 163.05 [161.32–175.38] | 41.36 [41.09–42.41] |
+| RV64 sort | 241.42 [240.21–249.38] | 148.83 [147.78–151.80] | 40.52 [40.13–42.23] | 40.10 [39.76–40.52] | 41.64 [41.04–42.97] | 9.07 [9.02–9.42] |
+| AArch64 paths | 752.28 [750.03–758.17] | 191.72 [191.35–192.76] | 36.08 [35.88–36.88] | 37.73 [37.44–37.95] | 32.91 [32.64–33.65] | 12.68 [12.56–12.76] |
+| AArch64 kernels | 61.27 [61.02–61.42] | 18.00 [17.93–18.40] | 6.70 [6.54–6.95] | 6.62 [6.46–6.77] | 6.44 [6.31–6.57] | 3.89 [3.80–4.00] |
+| AArch64 lua | 26.90 [26.75–27.11] | 20.52 [20.36–20.75] | 42.64 [42.20–43.10] | 16.15 [15.83–16.54] | 64.42 [64.23–65.13] | 25.55 [24.81–25.96] |
+| AArch64 lua-sustained | 114.50 [114.02–115.25] | 54.44 [54.20–54.93] | 55.81 [55.44–56.85] | 31.56 [31.27–31.86] | 82.74 [82.17–83.21] | 26.52 [25.98–26.79] |
+| AArch64 sqlite | 24.35 [24.21–24.84] | 21.02 [20.95–21.26] | 115.12 [114.58–115.45] | 19.37 [18.89–19.59] | 145.89 [145.13–146.95] | 47.57 [46.94–47.72] |
+| AArch64 sort | 202.49 [200.24–203.42] | 134.51 [133.51–135.41] | 45.08 [44.90–45.71] | 45.92 [45.62–53.40] | 45.99 [44.90–46.30] | 10.40 [10.32–10.64] |
+
+Three-sample trials of thresholds 4, 16 and 64 favored 64 for both Lua and
+SQLite and kept the kernel variation under 0.3 ms. In the final RV64 SQLite
+profile, 34 mapping changes remained. Selective invalidation reduced native
+entries discarded after mapping changes from 16,943 in the original cache
+to 1,206 in eager native. Adaptive lowered that to two and reduced native
+attempts from 27,468 in the original cache to 157. Of eager native's 73.75 ms
+in compilation in the final run, 50.85 ms was in executable setup. Adaptive
+spent 0.62 ms compiling and emitted 34 KB of host instructions versus 6.05 MB
+eagerly. Both modes had 74,050 decoded-cache hits and 20,438 misses, including
+18,229 replacements. Adaptive reduced SQLite guard exits from 9,650 to 283
+and used the portable path on 89,395 entries.
+
+The RV64 graph spent only 0.13 ms compiling and dispatched 6.18 million
+generated prefixes of roughly three guest instructions apiece. A matched
+dispatcher-layout experiment improved adaptive graph timing from 49.49 to
+42.39 ms on RV64 and from 40.07 to 37.66 ms on AArch64. Eager native still
+won on the graph and remained about 5% slower than the release on RV64 and
+10% slower on AArch64 in the final run. Reduced dispatcher crossings and
+lowering frequently used portable instructions remain candidates for
+investigation. The sampled prefix timings include the call and the generated
+body. Emitted register access counts describe static code, and do not measure
+dynamic host instructions. Raw timing ranges capture this run's variation
+only. They do not measure hardware-counter variation, fully warmed in-process
+execution, or performance across hosts. QEMU uses a different user-mode
+implementation and fewer input restrictions.
+
+Provision the pinned tools described in [the release guide](docs/V0.2.md),
+then build fixtures with `make multiarch-workloads runtime-app lua-app sqlite-app`.
+Build v0.2 from its tag into a separate workspace-local directory with the
+same compiler and flags. On this host the release executable was
+`build-acceptance-a/xenarch`.
+
+```sh
+PYTHONPATH=tests taskset -c 8 python3 tools/benchmark_adaptive.py \
+  build/xenarch build-acceptance-a/xenarch \
+  build-tools/qemu/usr/bin/qemu-riscv64 build-tools/qemu-arm/usr/bin/qemu-aarch64 \
+  build build/v03-adaptive-final.json --samples 7 --threshold 64
+```
+
+The optional threshold experiment used `--samples 3 --threshold 4
+--threshold 16 --threshold 64`, with output in `build/v03-adaptive-trials.json`.
+
+## v0.3 native dispatch
+
+The same seven-sample method compared `23893ac` with the dispatch change
+using `--checkpoint build/xenarch-23893ac --backends blocks native
+--threshold 64`. The common guest outputs, exit status and Xenarch retirement
+counts matched. Median end-to-end milliseconds follow. Raw ranges and
+counter profiles are in `build/v03-dispatch-final.json`.
+
+| Workload | v0.2 native | Native before → after | Blocks before → after | Adaptive before → after | QEMU |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| RV64 graph | 33.24 | 33.88 → 33.66 | 180.54 → 182.03 | 38.82 → 39.47 | 10.02 |
+| RV64 kernels | 4.65 | 4.68 → 4.69 | 17.59 → 17.65 | 4.78 → 4.84 | 3.13 |
+| AArch64 graph | 33.87 | 36.37 → 32.90 | 196.86 → 197.92 | 39.11 → 36.60 | 12.97 |
+| AArch64 kernels | 6.35 | 6.70 → 6.63 | 18.12 → 17.39 | 6.74 → 6.55 | 3.92 |
+
+Eager graph profiles still show 6.18 million RV64 or 4.97 million AArch64
+native entries, 31 compilation attempts and 31 cache misses per guest.
+Mapping changes, guard misses and replacements were zero. Holding the PC in
+the dispatcher removes a store and subsequent load across native calls.
+Dynamic guest register transfers were outside the measurement. Static
+emitted guest register access counts stayed constant and emitted code shrank
+by 23% on RV64 and 21% on AArch64.
+
+Eager native Lua, sustained Lua, SQLite and sorting medians improved by
+2–6% on both guests. Adaptive AArch64 SQLite moved from 19.08 to 19.44 ms
+with overlapping ranges, and adaptive RV64 graph was about 2% slower.
+AArch64 eager graph ranges were 35.93–38.10 ms before and 32.27–35.48 ms
+after. RV64 eager graph ranges overlapped at 33.36–33.93 ms before and
+33.44–34.13 ms after. Direct chaining remains a follow-up experiment.
+
+## Bounded successor dispatch experiment
+
+Two prototypes entered up to 16 consecutive native blocks by probing the
+live cache. Each successor still performed a cache lookup and called the
+existing native function. A miss, partial block, guard failure, reservation
+or exhausted budget returned control to the normal dispatcher. The second
+prototype accumulated retirement across the batch. Both were dropped after
+the timing runs.
+
+On RV64 graph, 5,762,647 of 6,184,441 eager native entries bypassed the full
+dispatcher. On AArch64, 4,622,840 of 4,967,833 did so. Compilation stayed at
+31 attempts and about 0.1 ms per guest. The fast path kept the native calls
+and cache probes and added batch bookkeeping. The first prototype raised
+eager graph medians from 33.64 to 40.25
+ms on RV64 and from 32.35 to 36.22 ms on AArch64. Accumulating retirement
+reduced the loss, but the slowdown reproduced in the full workload run.
+
+Median elapsed milliseconds from seven rotated samples pinned to CPU 8.
+Columns with three values show portable blocks, eager native and adaptive
+at 64 visits, in that order. Timings include startup. The runner verified
+stdout and exit status against pinned QEMU and equal Xenarch retirement.
+
+| Workload | v0.2 eager | `23893ac` | `735fa8a` | Batch prototype | QEMU |
+| --- | ---: | --- | --- | --- | ---: |
+| RV64 graph | 32.83 | 181.85 / 34.44 / 39.17 | 182.10 / 33.69 / 40.10 | 189.25 / 37.75 / 43.83 | 10.06 |
+| AArch64 graph | 33.29 | 192.84 / 36.31 / 37.94 | 197.14 / 32.35 / 35.63 | 196.69 / 34.30 / 39.55 | 12.74 |
+| RV64 kernels | 4.66 | 17.70 / 4.66 / 4.92 | 17.81 / 4.72 / 4.96 | 18.00 / 4.91 / 4.97 | 3.22 |
+| AArch64 kernels | 6.34 | 17.96 / 6.67 / 6.66 | 17.31 / 6.51 / 6.48 | 17.95 / 6.71 / 6.70 | 3.93 |
+
+The full run also included numeric and sustained Lua, SQLite and sort. Their
+eager and adaptive medians moved at most 4% in either direction relative to
+`735fa8a`. The graph eager ranges were 33.20–34.84 ms versus 37.32–40.33 ms
+on RV64 and 32.15–32.98 ms versus 34.02–36.86 ms on AArch64. The sample
+ranges describe this host and run. Compilation and prefix sampling were
+measured in separate profiled invocations.
+
+The local `build/v03-successor-full.json` contains raw timings and counters.
+`build/v03-successor-experiment.patch` and
+`build/xenarch-successor-aggregate` retain the rejected trial in the ignored
+build directory. The benchmark command used
+`--checkpoint build/xenarch-735fa8a --previous-checkpoint build/xenarch-23893ac
+--backends blocks native --threshold 64 --samples 7`.

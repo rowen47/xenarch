@@ -1,8 +1,10 @@
-# Xenarch v0.2.0-experimental release candidate
+# Xenarch
 
-Xenarch runs controlled RV64IM, RV64IMC, and a bounded AArch64 ELF profile on an x86-64 Linux host. It includes a step interpreter and a portable translator that caches blocks of decoded operations. On Linux x86-64, an opt-in native backend emits host machine code for
-register operations, direct control flow and guarded loads and stores. All three
-share the same guest fault and syscall paths.
+Xenarch runs controlled RV64IM, RV64IMC and AArch64 static ELF programs on
+x86-64 Linux. It offers a step interpreter, portable blocks, eager native
+translation and adaptive execution. Native code covers selected register,
+direct control-flow and guarded-memory operations. All four backends share
+the same checked fallback, guest fault and syscall paths.
 
 ## Build and run
 
@@ -27,9 +29,21 @@ utilities, including numeric sort with stock musl, and seven applets from
 a minimal static BusyBox build on both architectures. It also runs tested
 paths in upstream Lua 5.4.9 and the SQLite 3.53.4 in-memory library. [Process ABI](ABI_SUPPORT.md) · [Application matrix](docs/STATIC_APP.md)
 
-## Experimental release
+## v0.3.0-experimental release candidate
 
-Start with the [v0.2 release candidate guide](docs/V0.2.md) for the
+`--backend adaptive` starts with portable blocks and promotes frequently visited
+blocks to native code on Linux x86-64. Use `--hot-threshold N` to override the
+64-visit default, or add `--profile` for cache and compilation counters on
+stderr. The interpreter remains the default. See the [matched v0.2 comparison](BENCHMARKS.md#v03-adaptive-execution).
+
+`make lib` builds the experimental static C++ library. The
+[v0.3 candidate guide](docs/V0.3.md) includes a runnable C++ example,
+adaptive demonstrations on both guest architectures and the verified
+compatibility profile.
+
+## Earlier releases
+
+Start with the [v0.2 release guide](docs/V0.2.md) for the
 compatibility matrix, dual-architecture demos, static Lua and SQLite,
 and a walkthrough of the execution engine. The [v0.1 release notes](RELEASE.md)
 retain the original baseline and toolchain setup.

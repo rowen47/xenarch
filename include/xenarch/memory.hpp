@@ -49,6 +49,7 @@ private:
         std::vector<std::uint8_t> bytes;
         unsigned permissions;
         std::size_t guard_prefix{};
+        std::uint64_t version{};
     };
     std::map<std::uint64_t, Region> regions_;
     std::size_t capacity_{default_capacity};

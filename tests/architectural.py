@@ -77,7 +77,7 @@ def run_case(source, headers, im_headers, emulator, qemu):
     if oracle.returncode or oracle.stderr or not oracle.stdout:
         return {"error": "QEMU oracle failed", "status": oracle.returncode, "stderr": oracle.stderr.decode()}
     fixture.with_suffix(".qemu.signature").write_bytes(oracle.stdout)
-    for backend in ("interpreter", "blocks", "native"):
+    for backend in ("interpreter", "blocks", "native", "adaptive"):
         result = guest([emulator, "--backend", backend, "--max-instructions", "2000000"])
         if result.returncode or result.stderr or result.stdout != oracle.stdout:
             fixture.with_suffix(f".{backend}.signature").write_bytes(result.stdout)
@@ -104,7 +104,7 @@ def main(emulator, qemu, archive, directory):
               "results": results, "skipped": skipped}
     (directory / "results.json").write_text(json.dumps(report, indent=2) + "\n")
     failures = {case: result for case, result in results.items() if "error" in result}
-    print(f"{len(results) - len(failures)}/{len(results)} signatures matched on all three backends, "
+    print(f"{len(results) - len(failures)}/{len(results)} signatures matched on all four backends, "
           f"{len(skipped)} excluded")
     if failures:
         print(json.dumps(failures, indent=2), file=sys.stderr)

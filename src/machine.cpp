@@ -614,6 +614,7 @@ bool execute(Machine& machine, const FetchResult& instruction, unsigned alignmen
 }
 
 RunResult run(Machine& machine, const RunOptions& options) {
+    if (options.profile) *options.profile = {};
     if (options.backend != Backend::interpreter) return detail::run_blocks(machine, options);
     RunResult result;
     std::size_t output_used{};

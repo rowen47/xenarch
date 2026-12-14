@@ -330,3 +330,77 @@
   candidate includes the changelog and the owner's versioning policy.
 - Ready for separately approved integration and publication. Existing
   stable refs and release tags were preserved.
+
+## v0.3 native profiling
+
+- Added opt-in translation counters and timing, plus a matched two-guest
+  benchmark runner with a sustained Lua fixture. Core tests passed.
+- RV64 SQLite attempted 27,468 compilations (93.54 ms, with 66.36 ms in
+  executable setup) versus 31 (0.12 ms) for paths. Lua attempted 12,801
+  compilations. Full-cache clears invalidated 16,943 SQLite native blocks
+  and 8,708 Lua native blocks. Results are in `build/v03-baseline-profile.json`.
+- Hardware counters are unavailable on this host.
+
+## v0.3 adaptive execution
+
+- Added hot-block promotion with bounded compilation and executable memory,
+  guard-based demotion, selective native invalidation across data mapping
+  changes, and an experimental static C++ library. The interpreter is still
+  the default.
+- Optimized and ASan/UBSan regressions matched across the four backends.
+  Pinned QEMU verification covered adaptive exits and precise faults, retained
+  reservations, 95 selected RV64 signatures, and both guests' C, sbase,
+  BusyBox, Lua and SQLite fixtures.
+- The matched benchmark selected 64 visits. Versus v0.2 native, adaptive
+  cut RV64 Lua from 80.80 to 17.90 ms and SQLite from 163.05 to 21.11 ms.
+  Paths still favors eager native. The next implementation task is to
+  isolate the cost of short native exits on Paths and measure a safe reduction
+  in dispatch transitions. Cache scans and portable execution remain visible
+  on long-running applications. See [benchmark methodology and ranges](BENCHMARKS.md#v03-adaptive-execution).
+
+## v0.3 native dispatch
+
+- Carry the successor PC between native calls and publish it before observation,
+  checked execution and budget returns. Use shorter flag-preserving x86-64
+  immediates when the value fits in 32 unsigned bits.
+- AArch64 eager graph time fell from 36.37 to 32.90 ms versus `23893ac`.
+  RV64 was within the sample ranges at 33.66 versus 33.88 ms. Both still use
+  one dispatcher transition per generated block.
+- Optimized and ASan/UBSan suites passed on all four backends. Local leak
+  detection was disabled. Pinned QEMU verification passed 76 RV64 instruction
+  fixtures, 50 RV64 block-exit runs, 86 AArch64 cases and both reservation
+  sequences. All 95 selected architectural signatures and both compiled C
+  workload oracles matched.
+- Next, prototype bounded successor dispatch against the same counter set.
+  Resolve successors through the live cache, and require an explicit budget
+  and dispatch exit before any slow path can evict code or change mappings.
+
+## v0.3 successor dispatch experiment
+
+- Tested two bounded batches with live cache lookup. Roughly 93% of eager
+  graph entries bypassed the full dispatcher, but graph times increased on
+  both guests. Restored the `735fa8a` executor and retained the QEMU
+  replacement regression and the multi-checkpoint benchmark runner.
+- The prototype passed the optimized and ASan/UBSan suites, 52 RV64
+  block-exit runs, 86 AArch64 cases, 76 RV64 instruction fixtures, both
+  reservation suites and 95 selected architectural signatures. Local leak
+  detection was disabled.
+- Proceed to final release acceptance with the verified adaptive engine.
+  Future dispatch work should reduce native calls or cache probes before
+  adding another batching path. See the [successor measurements](BENCHMARKS.md#bounded-successor-dispatch-experiment).
+
+## v0.3.0-experimental release candidate
+
+- Reviewed promotion, demotion, adaptive resource accounting, mapping
+  dependencies and executable-page lifetime, PC publication, retirement,
+  reservations, tracing and the C++ embedding contract. The review found no
+  release-blocking defect. The executor is unchanged from `18776a5`.
+- Ran the documented RV64 and AArch64 adaptive examples and compiled and ran
+  the static-library stepping example. The CLI binary matches the verified
+  `735fa8a` build. Reused the optimized, sanitizer, application and pinned QEMU
+  results for the unchanged engine.
+- Checked tracked file types, credential patterns and machine-specific
+  paths. Optional toolchains and generated outputs remain under ignored
+  build directories. Reviewed the project license and upstream attribution.
+- Await owner approval for integration, tagging and publication. The
+  [candidate guide](docs/V0.3.md) records current support and reproduction.

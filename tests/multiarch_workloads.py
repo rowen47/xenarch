@@ -71,7 +71,7 @@ def verify(executable, rv_reference, arm_reference, directory):
             qemu = subprocess.run([*reference, fixture], check=True, capture_output=True, timeout=30)
             assert (qemu.stdout, qemu.stderr) == (expected, b""), qemu
             retirements = set()
-            for backend in ("interpreter", "blocks", "native"):
+            for backend in ("interpreter", "blocks", "native", "adaptive"):
                 result = subprocess.run([executable, "--backend", backend, "--stats",
                                          "--max-instructions", "100000000", fixture],
                                         check=True, capture_output=True, timeout=30)

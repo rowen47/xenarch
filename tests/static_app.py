@@ -95,7 +95,7 @@ def verify(executable, qemu, cpu, fixture):
         result = subprocess.run([qemu, "-cpu", cpu, fixture, *arguments], cwd=directory,
                                 env={"LC_ALL": "C"}, capture_output=True, timeout=10)
         assert (result.returncode, result.stdout, result.stderr) == expected, result
-        for backend in ("interpreter", "blocks", "native"):
+        for backend in ("interpreter", "blocks", "native", "adaptive"):
             command = [executable, "--backend", backend, "--linux", *staging, fixture, *arguments]
             result = subprocess.run(command, capture_output=True, timeout=10)
             assert (result.returncode, result.stdout, result.stderr) == expected, result
@@ -126,7 +126,7 @@ def main(executable, rv_qemu, arm_qemu, archives, directory):
         tls = build("tls", [ROOT / "tests/c_guest/static-tls.c"])
         commands = [[qemu, "-cpu", cpu, tls]]
         commands.extend([executable, "--backend", backend, "--linux", tls]
-                        for backend in ("interpreter", "blocks", "native"))
+                        for backend in ("interpreter", "blocks", "native", "adaptive"))
         env = {"LC_ALL": "C"}
         if "ASAN_OPTIONS" in os.environ:
             env["ASAN_OPTIONS"] = os.environ["ASAN_OPTIONS"]

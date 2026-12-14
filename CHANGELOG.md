@@ -1,5 +1,23 @@
 # Changelog
 
+## v0.3.0-experimental release candidate
+
+- Added adaptive execution with a configurable hot-block threshold,
+  per-run compilation and executable-memory budgets, and guard-based
+  demotion. The existing interpreter, portable blocks and eager native modes
+  remain available.
+- Added selective native invalidation for changed data mappings. Decoded
+  blocks and native code with valid backing regions remain cached.
+- Reduced native PC publication and shortened x86-64 immediate encodings.
+  Added opt-in translation counters and matched benchmark tooling.
+- Added an experimental static C++ library for controlled loading, bounded
+  execution, state inspection and stepping.
+- Verified the existing application scenarios on all four backends. Removed
+  two successor-dispatch prototypes after both slowed the graph workloads.
+
+See the [v0.3 candidate guide](docs/V0.3.md) for reproduction steps,
+performance results and remaining limitations.
+
 ## v0.2.0-experimental
 
 - Added a bounded AArch64 guest profile alongside RV64IM and RV64IMC.
