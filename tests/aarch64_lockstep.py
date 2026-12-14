@@ -47,14 +47,14 @@ def check_syscall(word, state):
         raise AssertionError("unsafe QEMU syscall number")
 
 
-def compare(case, budget, probe, qemu, directory):
+def compare(case, budget, probe, qemu, directory, mode):
     fixture = directory / f"{case.name}-{budget}.elf"
     fixture.write_bytes(case.elf())
     fixture.chmod(0o700)
     watch_offset = len(case.data) - MEMORY_SIZE
     watch_address = DATA + watch_offset
     initial, *steps = snapshots(probe, fixture, watch_address, budget, "interpreter")
-    _, *events, final = snapshots(probe, fixture, watch_address, budget, "native-blocks")
+    _, *events, final = snapshots(probe, fixture, watch_address, budget, mode)
     checkpoints = collections.defaultdict(list)
     num_multi = 0
     guards = 0
@@ -78,6 +78,8 @@ def compare(case, budget, probe, qemu, directory):
         require(final["native_memory_retired"], 4, "indexed native transfers")
     if case.name == "native-writeback" and budget == 1024:
         require(final["native_memory_retired"], 12, "writeback and pair native transfers")
+    if mode == "adaptive-blocks":
+        assert num_multi and events[0]["retired"] > events[0]["native_retired"], events
     require(final["retired"], sum(step["retired"] for step in steps), "retirement")
     with reference(qemu, fixture, directory, AARCH64_CPU) as (rsp, process):
         def state():
@@ -155,10 +157,12 @@ def main(probe, qemu, directory):
     cases.extend((loop, budget) for budget in (0, 1, 4, 9, 27, 1024))
     results = {}
     totals = collections.Counter()
-    for case, budget in cases:
-        name = f"{case.name}-{budget}"
+    native = [(case, budget, "native-blocks") for case, budget in cases]
+    adaptive = [(loop, budget, "adaptive-blocks") for budget in (27, 1024)]
+    for case, budget, mode in native + adaptive:
+        name = f"{case.name}-{budget}" + ("-adaptive" if mode == "adaptive-blocks" else "")
         try:
-            results[name] = compare(case, budget, probe, qemu, directory)
+            results[name] = compare(case, budget, probe, qemu, directory, mode)
         except (AssertionError, RuntimeError, KeyError) as error:
             (directory / "mismatch.json").write_text(json.dumps(
                 {"case": name, "error": str(error)}, indent=2) + "\n")
@@ -167,7 +171,7 @@ def main(probe, qemu, directory):
     assert totals["multi_exits"] and totals["native_memory"] and totals["fault"] == len(fault_cases) and totals["guards"]
     (directory / "verified.json").write_text(json.dumps(
         {"qemu_sha256": AARCH64_SHA256, "totals": totals, "cases": results}, indent=2) + "\n")
-    print(f"AArch64 {len(cases)} cases: {dict(totals)}")
+    print(f"AArch64 {len(results)} cases: {dict(totals)}")
 
 
 if __name__ == "__main__":

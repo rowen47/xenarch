@@ -63,7 +63,7 @@ struct RunResult {
     std::uint64_t native_guard_misses{};
 };
 
-enum class Backend { interpreter, blocks, native };
+enum class Backend { interpreter, blocks, native, adaptive };
 
 inline constexpr std::size_t default_output_limit = 64U * 1024U;
 
@@ -75,6 +75,24 @@ struct NativeBlockExit {
     bool guard_miss;
 };
 
+/// Optional per-run counters. Timing is diagnostic and perturbs execution.
+struct TranslationProfile {
+    std::uint64_t cache_hits{}, cache_misses{}, cache_replacements{}, mapping_changes{};
+    std::uint64_t native_invalidations{}, native_entries{}, portable_entries{};
+    std::uint64_t compile_attempts{}, compiled_blocks{}, compile_ns{}, allocation_ns{};
+    std::uint64_t code_bytes{}, executable_bytes{}, register_loads{}, register_stores{};
+    std::uint64_t native_samples{}, native_sample_ns{};
+    std::uint64_t guarded_demotions{};
+};
+
+/// Experimental per-run limits. Executable bytes are charged cumulatively
+/// in host pages, including code that was later retired or evicted.
+struct AdaptiveOptions {
+    std::uint32_t hot_threshold{64};
+    std::uint32_t max_compile_attempts{4096};
+    std::size_t max_executable_bytes{8U * 1024U * 1024U};
+};
+
 struct RunOptions {
     std::uint64_t instruction_limit{1'000'000};
     std::size_t output_limit{default_output_limit};
@@ -82,6 +100,8 @@ struct RunOptions {
     Backend backend{Backend::interpreter};
     // Synchronous, read-only observation after materializing each native exit.
     std::function<void(const Machine&, const NativeBlockExit&)> observe_native{};
+    TranslationProfile* profile{}; // Reset at entry. Caller owns the storage.
+    AdaptiveOptions adaptive{};
 };
 
 /// Run synchronously with exclusive access to machine. Observers may inspect

@@ -337,6 +337,16 @@ void faults_and_limits() {
     if (backend == Backend::native) check(result.native_retired == 16);
 #endif
 
+    auto successor = program({jump(0, 8), 0, imm(0x13, 0, 7), 0x00100073});
+    result = run_selected(successor, {.instruction_limit = 1, .adaptive = {.hot_threshold = 1}});
+    check(result.stop == Stop::instruction_limit && result.retired == 1 && successor.cpu.pc == base + 8);
+#if defined(__linux__) && defined(__x86_64__)
+    if (backend == Backend::native || backend == Backend::adaptive) check(result.native_retired == 1);
+#endif
+    result = run_selected(successor);
+    fault_is(result, Cause::breakpoint, base + 12);
+    check(result.retired == 1 && successor.cpu.pc == base + 12 && successor.cpu.reg(3) == 7);
+
     auto tracing = program({0x13, 0});
     std::ostringstream trace;
     result = run_selected(tracing, {.trace = &trace});
@@ -728,10 +738,10 @@ void reservation_boundaries() {
 }
 
 void native_mapping_change() {
-    for (const auto syscall : {214U, 216U, 222U}) {
-        const auto data = syscall == 216 ? anonymous_mapping_base : base + 0x8000;
-        // Prime the same translated LD twice. Shrink, move, or guard its data
-        // and then revisit the cached target with the original guest address.
+    for (const auto& [syscall, growth] : {std::pair{214U, false}, {214U, true}, {215U, false},
+                                          {216U, false}, {222U, false}, {0U, false}}) {
+        const auto data = syscall == 215 || syscall == 216 ? anonymous_mapping_base : base + 0x8000;
+        // Prime the translated LD twice and revisit it after a mapping syscall.
         auto machine = program({
             imm(0x03, 3, 0, 3, 4), branch(0, 12), 0x73,
             jump(0, static_cast<unsigned>(-12)), imm(0x13, 0, 1, 1, 0),
@@ -739,30 +749,90 @@ void native_mapping_change() {
         });
         auto& process = machine.process.emplace();
         process.heap_base = data;
-        process.program_break = data + 8192;
-        if (syscall == 216) {
+        process.program_break = data + (growth ? 4096 : 8192);
+        if (syscall == 215 || syscall == 216) {
             check(machine.memory.map(data, 4096, r | w) && machine.memory.map(data + 4096, 4096, r | w));
             process.mappings.emplace(data, 4096);
             process.mappings.emplace(data + 4096, 4096);
             process.next_mapping = data + 8192;
         } else {
-            check(machine.memory.map(data, 8192, r | w));
+            check(machine.memory.map(data, process.program_break - data, r | w));
         }
         machine.cpu.set_reg(4, data);
-        machine.cpu.set_reg(10, data);
+        machine.cpu.set_reg(10, growth ? data + 8192 : data);
         machine.cpu.set_reg(11, 4096);
         machine.cpu.set_reg(12, syscall == 216 ? 8192 : 0);
         machine.cpu.set_reg(13, syscall == 216 ? 1 : 0x32);
         machine.cpu.set_reg(14, ones);
-        machine.cpu.set_reg(17, syscall);
-        const auto result = run_selected(machine, {.instruction_limit = 10});
+        machine.cpu.set_reg(17, syscall == 0 ? 222 : syscall);
+        if (syscall == 0) {
+            machine.cpu.set_reg(10, 0);
+            machine.cpu.set_reg(12, 3);
+            machine.cpu.set_reg(13, 0x22);
+        }
+        TranslationProfile profile;
+        const auto result = run_selected(machine, {.instruction_limit = 10, .profile = &profile,
+                                                   .adaptive = {.hot_threshold = 1}});
+        if (syscall == 0 || growth) {
+            check(result.stop == Stop::instruction_limit && result.retired == 10);
+            if (backend != Backend::interpreter) check(profile.mapping_changes == 1);
+            if (growth) {
+                std::array<std::uint8_t, 8> tail;
+                tail.fill(0xff);
+                check(process.program_break == data + 8192 && machine.memory.read(data + 4096, tail));
+                check(tail == std::array<std::uint8_t, 8>{});
+            }
+#if defined(__linux__) && defined(__x86_64__)
+            if (backend == Backend::native || backend == Backend::adaptive) {
+                check(result.native_memory_retired == 3 && profile.native_invalidations == growth);
+            }
+#endif
+            continue;
+        }
         fault_is(result, Cause::load_access, data);
         check(result.retired == 8 && machine.cpu.pc == base);
         if (syscall == 216) check(machine.cpu.reg(10) == data + 8192);
 #if defined(__linux__) && defined(__x86_64__)
-        if (backend == Backend::native) check(result.native_memory_retired == 2);
+        if (backend == Backend::native || backend == Backend::adaptive) {
+            check(result.native_memory_retired == 2 && profile.native_invalidations == 1);
+        }
 #endif
     }
+}
+
+void adaptive_tiering() {
+    constexpr auto data = base + 0x8000;
+    const auto fixture = [&] {
+        auto machine = program({imm(0x03, 3, 0, 3, 4), jump(0, 4),
+                                imm(0x13, 0, 0, 4, 5), jump(0, 0U - 12)});
+        check(machine.memory.map(data, 8, r | w) && machine.memory.map(data + 4096, 8, r | w));
+        machine.cpu.set_reg(4, data);
+        machine.cpu.set_reg(5, data + 4096);
+        return machine;
+    };
+    auto reference = fixture();
+    const auto expected = run(reference, {.instruction_limit = 64});
+    auto machine = fixture();
+    TranslationProfile profile;
+    RunOptions options{.instruction_limit = 64, .backend = Backend::adaptive, .profile = &profile,
+                       .adaptive = {.hot_threshold = 1}};
+    auto actual = run(machine, options);
+    check(actual.stop == expected.stop && actual.retired == expected.retired && machine.cpu == reference.cpu);
+#if defined(__linux__) && defined(__x86_64__)
+    check(profile.compiled_blocks == 2 && profile.guarded_demotions == 1 && actual.native_guard_misses == 3);
+#endif
+    for (const auto limits : {AdaptiveOptions{.hot_threshold = 128}, AdaptiveOptions{.hot_threshold = 1, .max_compile_attempts = 0},
+                              AdaptiveOptions{.hot_threshold = 1, .max_executable_bytes = 1}}) {
+        machine = fixture();
+        options.adaptive = limits;
+        actual = run(machine, options);
+        check(actual.native_retired == 0 && actual.retired == expected.retired && machine.cpu == reference.cpu);
+        check(profile.executable_bytes == 0 && profile.compile_attempts <= limits.max_compile_attempts);
+    }
+    machine = fixture();
+    options.adaptive = {.hot_threshold = 1, .max_compile_attempts = 1};
+    actual = run(machine, options);
+    check(profile.compile_attempts == 1 && actual.retired == expected.retired && machine.cpu == reference.cpu);
 }
 
 void process_cache_mapping_change() {
@@ -955,6 +1025,7 @@ void properties() {
 int main(int argc, char** argv) {
     if (argc == 2 && std::string_view(argv[1]) == "blocks") backend = Backend::blocks;
     else if (argc == 2 && std::string_view(argv[1]) == "native") backend = Backend::native;
+    else if (argc == 2 && std::string_view(argv[1]) == "adaptive") backend = Backend::adaptive;
     else if (argc != 1) return 2;
     arithmetic();
     multiplication_division();
@@ -969,12 +1040,13 @@ int main(int argc, char** argv) {
     process_syscalls(GuestProfile::rv64im, 0x73);
     process_syscalls(GuestProfile::aarch64, 0xd4000001);
     native_mapping_change();
+    if (backend == Backend::adaptive) adaptive_tiering();
     process_cache_mapping_change();
     reservation_boundaries();
     compressed_instructions();
     shared_cache_profiles();
     aarch64_memory_boundaries();
     properties();
-    constexpr std::array names{"Interpreter: ", "Blocks: ", "Native: "};
+    constexpr std::array names{"Interpreter: ", "Blocks: ", "Native: ", "Adaptive: "};
     std::cout << names[static_cast<std::size_t>(backend)] << checks << " assertions passed, including 50,000 decoder and 5,000 ELF mutation inputs\n";
 }

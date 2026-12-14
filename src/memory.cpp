@@ -24,7 +24,7 @@ bool Memory::map(std::uint64_t base, std::uint64_t size, unsigned permissions,
             return false;
         }
     }
-    Region region{std::vector<std::uint8_t>(static_cast<std::size_t>(size)), permissions};
+    Region region{std::vector<std::uint8_t>(static_cast<std::size_t>(size)), permissions, 0, mapping_generation_ + 1};
     std::ranges::copy(initial, region.bytes.begin());
     regions_.emplace_hint(next, base, std::move(region));
     used_ += static_cast<std::size_t>(size);
@@ -61,6 +61,7 @@ bool Memory::remap_data(std::uint64_t base, std::uint64_t destination, std::uint
     } else {
         region->second.bytes.resize(static_cast<std::size_t>(size));
         region->second.guard_prefix = std::min<std::size_t>(region->second.guard_prefix, size);
+        region->second.version = mapping_generation_ + 1;
         if (base != destination) {
             auto moved = regions_.extract(region);
             moved.key() = destination;
@@ -83,6 +84,7 @@ bool Memory::guard_data_prefix(std::uint64_t base, std::uint64_t size) {
     if (prefix == data.guard_prefix) return true;
     std::ranges::fill(std::span(data.bytes).first(prefix), std::uint8_t{});
     data.guard_prefix = prefix;
+    data.version = mapping_generation_ + 1;
     ++mapping_generation_;
     clear_reservation();
     return true;

@@ -137,7 +137,7 @@ def main(args):
                 actual = outcome([args.executable, "--backend", backend, "--linux", *staging,
                                   app, *arguments], work)
                 assert actual == expected, (target.arch, arguments, backend, actual, expected)
-        print(f"{target.arch}: {len(SCENARIOS)} BusyBox scenarios matched QEMU on all three backends", flush=True)
+        print(f"{target.arch}: {len(SCENARIOS)} BusyBox scenarios matched QEMU on all four backends", flush=True)
         verify_guard(args.executable, qemu, target, runtime)
         print(f"{target.arch}: heap guard fault matched the QEMU outcome", flush=True)
 

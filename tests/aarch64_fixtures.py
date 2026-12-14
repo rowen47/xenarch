@@ -555,7 +555,7 @@ def integration(executable, directory):
     for case in cases:
         fixture = directory / (case.name + ".elf")
         fixture.write_bytes(case.elf())
-        for backend in ("interpreter", "blocks", "native"):
+        for backend in ("interpreter", "blocks", "native", "adaptive"):
             result = subprocess.run([executable, "--backend", backend, "--stats", fixture],
                                     capture_output=True, timeout=10)
             if case.fault:
@@ -564,7 +564,7 @@ def integration(executable, directory):
                 assert (result.returncode, result.stdout) == (case.status, case.output), result
             if backend == "native":
                 assert b"native-retired=0\n" not in result.stderr, result
-    print(f"AArch64 arithmetic and writeback vectors and {len(fault_cases)} fault cases passed on all three backends")
+    print(f"AArch64 arithmetic and writeback vectors and {len(fault_cases)} fault cases passed on all four backends")
 
 
 if __name__ == "__main__":

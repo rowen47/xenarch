@@ -71,8 +71,9 @@ int probe(int argc, char** argv) {
     if (argc != 6) throw std::runtime_error("usage: lockstep-probe ELF address size steps backend");
     const std::string_view mode(argv[5]);
     xenarch::Backend backend{};
-    if (mode == "native") backend = xenarch::Backend::native;
-    else if (mode != "interpreter" && mode != "native-blocks") throw std::runtime_error("unknown probe backend");
+    if (mode == "native" || mode == "native-blocks") backend = xenarch::Backend::native;
+    else if (mode == "adaptive-blocks") backend = xenarch::Backend::adaptive;
+    else if (mode != "interpreter") throw std::runtime_error("unknown probe backend");
     const auto address = number(argv[2]);
     const auto size = number(argv[3]);
     const auto steps = number(argv[4]);
@@ -90,9 +91,9 @@ int probe(int argc, char** argv) {
     state(machine, address, size);
     std::cout << "}\n";
 
-    if (mode == "native-blocks") {
+    if (mode == "native-blocks" || mode == "adaptive-blocks") {
         const auto result = xenarch::run(machine, {
-            .instruction_limit = steps, .backend = xenarch::Backend::native,
+            .instruction_limit = steps, .backend = backend,
             .observe_native = [&](const xenarch::Machine& current, const xenarch::NativeBlockExit& exit) {
                 std::cout << '{';
                 state(current, address, size);
@@ -101,6 +102,7 @@ int probe(int argc, char** argv) {
                           << ",\"native_memory_retired\":" << exit.native_memory_retired
                           << ",\"guard_miss\":" << (exit.guard_miss ? "true" : "false") << "}\n";
             },
+            .adaptive = {.hot_threshold = 2},
         });
         outcome(machine, address, size, result);
         return 0;

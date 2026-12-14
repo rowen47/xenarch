@@ -1,10 +1,14 @@
 #include "native.hpp"
 
 #if defined(__linux__) && defined(__x86_64__)
+#include <algorithm>
 #include <bit>
+#include <chrono>
 #include <cstring>
+#include <limits>
 #include <iterator>
 #include <sys/mman.h>
+#include <unistd.h>
 
 namespace xenarch::detail {
 namespace {
@@ -22,6 +26,7 @@ struct Window {
 class Emitter {
 public:
     std::vector<std::uint8_t> bytes{0xf3, 0x0f, 0x1e, 0xfa}; // ENDBR64 for CET.
+    unsigned register_loads{}, register_stores{};
 
     bool lower(const Instruction& instruction, std::uint64_t pc, unsigned alignment) {
         const auto& operation = instruction.operation;
@@ -209,12 +214,19 @@ private:
     }
 
     void constant(unsigned host, std::uint64_t value) {
-        emit({0x48, static_cast<std::uint8_t>(0xb8 + host)}); // movabs r64,imm64
-        little(value, 8);
+        const auto opcode = static_cast<std::uint8_t>(0xb8 + host);
+        if (value <= std::numeric_limits<std::uint32_t>::max()) {
+            emit({opcode}); // mov r32,imm32 zero-extends without changing flags.
+            little(value, 4);
+        } else {
+            emit({0x48, opcode}); // movabs r64,imm64
+            little(value, 8);
+        }
     }
 
     void operand(unsigned host, const Operand& value) {
         if (const auto* reg = std::get_if<Reg>(&value)) {
+            ++register_loads;
             // mov host,[rdi+disp32]; the frontend validates the register slot.
             emit({0x48, 0x8b, static_cast<std::uint8_t>(0x87 | (host << 3))});
             little(reg->index * sizeof(std::uint64_t), 4);
@@ -224,6 +236,7 @@ private:
     }
 
     void store(Reg reg, unsigned host = 0) {
+        ++register_stores;
         emit({static_cast<std::uint8_t>(host == 8 ? 0x4c : 0x48), 0x89,
               static_cast<std::uint8_t>(0x87 | ((host & 7) << 3))});
         little(reg.index * sizeof(std::uint64_t), 4);
@@ -340,9 +353,10 @@ void NativeCode::Release::operator()(void* mapping) const noexcept {
 }
 
 NativeCode NativeCode::compile(std::span<const FetchResult> block, Machine& machine,
-                               std::uint64_t pc) {
-    // Sample a permitted contiguous region. Mapping changes invalidate the
-    // cache before further execution. Every access checks its actual address.
+                               std::uint64_t pc, TranslationProfile* profile, std::size_t executable_limit) {
+    // Sample a permitted contiguous region. The dispatcher checks its version
+    // after mapping changes. Every access still checks its actual address.
+    std::vector<Dependency> dependencies;
     const auto select = [&](Reg base, std::uint64_t offset, unsigned width,
                             const AddressForm& form, Access access) -> std::optional<Window> {
         if (form.pc_relative) return {};
@@ -361,6 +375,9 @@ NativeCode NativeCode::compile(std::span<const FetchResult> block, Machine& mach
         auto backing = std::span(region->second.bytes).subspan(prefix);
         if ((region->second.permissions & static_cast<unsigned>(access)) == 0 ||
             width > backing.size() || address - guest_base > backing.size() - width) return {};
+        if (machine.process && std::ranges::none_of(dependencies, [&](const Dependency& dependency) {
+                return dependency.base == region->first;
+            })) dependencies.push_back({region->first, region->second.version});
         return Window{guest_base, backing.size(), backing.data()};
     };
     Emitter emitter;
@@ -395,12 +412,27 @@ NativeCode NativeCode::compile(std::span<const FetchResult> block, Machine& mach
     if (count == 0) return {};
     emitter.finish(pc, count);
     const auto length = emitter.bytes.size();
+    static const auto page = static_cast<std::size_t>(getpagesize());
+    const auto mapped = ((length + page - 1) / page) * page;
+    if (mapped > executable_limit) return {};
+    const auto allocation_start = profile ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
     void* raw = mmap(nullptr, length, PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
     if (raw == MAP_FAILED) return {};
     std::unique_ptr<void, NativeCode::Release> mapping(raw, {length});
     std::memcpy(raw, emitter.bytes.data(), length);
     if (mprotect(raw, length, PROT_READ | PROT_EXEC) != 0) return {};
-    return {std::move(mapping), count, memory_mask, static_cast<unsigned>(std::popcount(memory_mask))};
+    if (profile) {
+        const auto elapsed = std::chrono::steady_clock::now() - allocation_start;
+        profile->allocation_ns += static_cast<std::uint64_t>(
+            std::chrono::duration_cast<std::chrono::nanoseconds>(elapsed).count());
+        ++profile->compiled_blocks;
+        profile->code_bytes += length;
+        profile->executable_bytes += mapped;
+        profile->register_loads += emitter.register_loads;
+        profile->register_stores += emitter.register_stores;
+    }
+    return {std::move(mapping), count, memory_mask, static_cast<unsigned>(std::popcount(memory_mask)),
+            mapped, std::move(dependencies)};
 }
 
 }
@@ -410,7 +442,7 @@ NativeCode NativeCode::compile(std::span<const FetchResult> block, Machine& mach
 namespace xenarch::detail {
 
 void NativeCode::Release::operator()(void*) const noexcept {}
-NativeCode NativeCode::compile(std::span<const FetchResult>, Machine&, std::uint64_t) { return {}; }
+NativeCode NativeCode::compile(std::span<const FetchResult>, Machine&, std::uint64_t, TranslationProfile*, std::size_t) { return {}; }
 
 }
 
