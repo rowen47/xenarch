@@ -71,16 +71,19 @@ def main(args):
             limit = ["--max-instructions", "100000000", "--stats"]
             tail = [*limit, *process, elf, *argv]
             commands = {"v0.2-native": [baseline, "--backend", "native", *tail], "qemu": ref}
-            if args.checkpoint:
-                for mode in ("native", "blocks", "adaptive"):
-                    commands[f"checkpoint-{mode}"] = [args.checkpoint.resolve(), "--backend", mode, *tail]
+            for label, checkpoint in (("checkpoint", args.checkpoint), ("previous", args.previous_checkpoint)):
+                if checkpoint:
+                    for mode in ("native", "blocks", "adaptive"):
+                        commands[f"{label}-{mode}"] = [checkpoint.resolve(), "--backend", mode, *tail]
             for backend in args.backends:
                 commands[backend] = [binary, "--backend", backend, *tail]
             for threshold in args.threshold:
                 commands[f"adaptive-{threshold}"] = [binary, "--backend", "adaptive", "--hot-threshold", str(threshold), *tail]
             key = f"{target.arch}-{name}"
             profiles[key] = {}
-            for mode in ("native", *(x for x in commands if x.startswith("adaptive") or x == "checkpoint-native")):
+            for mode in ("native", *(x for x in commands if x.startswith("adaptive") or x.endswith("-native"))):
+                if mode == "v0.2-native":
+                    continue  # The release predates profiling.
                 command = commands.get(mode, [binary, "--backend", mode, *tail])
                 profiles[key][mode] = run([command[0], "--profile", *command[1:]], work, expected)[1]
             results[key] = {mode: [] for mode in commands}
@@ -111,6 +114,7 @@ if __name__ == "__main__":
     parser.add_argument("--samples", type=int, default=3)
     parser.add_argument("--backends", nargs="+", default=["interpreter", "blocks", "native"])
     parser.add_argument("--checkpoint", type=Path)
+    parser.add_argument("--previous-checkpoint", type=Path)
     parser.add_argument("--workloads", nargs="+", choices=["paths", "kernels", "lua", "lua-sustained", "sqlite", "sort"])
     parser.add_argument("--threshold", type=int, action="append", default=[])
     main(parser.parse_args())

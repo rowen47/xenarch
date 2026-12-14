@@ -374,3 +374,17 @@
 - Next, prototype bounded successor dispatch against the same counter set.
   Resolve successors through the live cache, and require an explicit budget
   and dispatch exit before any slow path can evict code or change mappings.
+
+## v0.3 successor dispatch experiment
+
+- Tested two bounded batches with live cache lookup. Roughly 93% of eager
+  graph entries bypassed the full dispatcher, but graph times increased on
+  both guests. Restored the `735fa8a` executor and retained the QEMU
+  replacement regression and the multi-checkpoint benchmark runner.
+- The prototype passed the optimized and ASan/UBSan suites, 52 RV64
+  block-exit runs, 86 AArch64 cases, 76 RV64 instruction fixtures, both
+  reservation suites and 95 selected architectural signatures. Local leak
+  detection was disabled.
+- Proceed to final release acceptance with the verified adaptive engine.
+  Future dispatch work should reduce native calls or cache probes before
+  adding another batching path. See the [successor measurements](BENCHMARKS.md#bounded-successor-dispatch-experiment).

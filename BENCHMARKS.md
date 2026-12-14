@@ -412,3 +412,46 @@ with overlapping ranges, and adaptive RV64 graph was about 2% slower.
 AArch64 eager graph ranges were 35.93–38.10 ms before and 32.27–35.48 ms
 after. RV64 eager graph ranges overlapped at 33.36–33.93 ms before and
 33.44–34.13 ms after. Direct chaining remains a follow-up experiment.
+
+## Bounded successor dispatch experiment
+
+Two prototypes entered up to 16 consecutive native blocks by probing the
+live cache. Each successor still performed a cache lookup and called the
+existing native function. A miss, partial block, guard failure, reservation
+or exhausted budget returned control to the normal dispatcher. The second
+prototype accumulated retirement across the batch. Both were dropped after
+the timing runs.
+
+On RV64 graph, 5,762,647 of 6,184,441 eager native entries bypassed the full
+dispatcher. On AArch64, 4,622,840 of 4,967,833 did so. Compilation stayed at
+31 attempts and about 0.1 ms per guest. The fast path kept the native calls
+and cache probes and added batch bookkeeping. The first prototype raised
+eager graph medians from 33.64 to 40.25
+ms on RV64 and from 32.35 to 36.22 ms on AArch64. Accumulating retirement
+reduced the loss, but the slowdown reproduced in the full workload run.
+
+Median elapsed milliseconds from seven rotated samples pinned to CPU 8.
+Columns with three values show portable blocks, eager native and adaptive
+at 64 visits, in that order. Timings include startup. The runner verified
+stdout and exit status against pinned QEMU and equal Xenarch retirement.
+
+| Workload | v0.2 eager | `23893ac` | `735fa8a` | Batch prototype | QEMU |
+| --- | ---: | --- | --- | --- | ---: |
+| RV64 graph | 32.83 | 181.85 / 34.44 / 39.17 | 182.10 / 33.69 / 40.10 | 189.25 / 37.75 / 43.83 | 10.06 |
+| AArch64 graph | 33.29 | 192.84 / 36.31 / 37.94 | 197.14 / 32.35 / 35.63 | 196.69 / 34.30 / 39.55 | 12.74 |
+| RV64 kernels | 4.66 | 17.70 / 4.66 / 4.92 | 17.81 / 4.72 / 4.96 | 18.00 / 4.91 / 4.97 | 3.22 |
+| AArch64 kernels | 6.34 | 17.96 / 6.67 / 6.66 | 17.31 / 6.51 / 6.48 | 17.95 / 6.71 / 6.70 | 3.93 |
+
+The full run also included numeric and sustained Lua, SQLite and sort. Their
+eager and adaptive medians moved at most 4% in either direction relative to
+`735fa8a`. The graph eager ranges were 33.20–34.84 ms versus 37.32–40.33 ms
+on RV64 and 32.15–32.98 ms versus 34.02–36.86 ms on AArch64. The sample
+ranges describe this host and run. Compilation and prefix sampling were
+measured in separate profiled invocations.
+
+The local `build/v03-successor-full.json` contains raw timings and counters.
+`build/v03-successor-experiment.patch` and
+`build/xenarch-successor-aggregate` retain the rejected trial in the ignored
+build directory. The benchmark command used
+`--checkpoint build/xenarch-735fa8a --previous-checkpoint build/xenarch-23893ac
+--backends blocks native --threshold 64 --samples 7`.

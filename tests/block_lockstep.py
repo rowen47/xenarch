@@ -51,6 +51,22 @@ def corpus():
     for budget in (5, 12, 23, 1024):
         yield MixedCase("mixed-width-loop", ()), budget
 
+    # The loop repeatedly enters the same store block. On the fourth pass,
+    # jump to the block 256 words away, which replaces that store in the
+    # compact cache. Return via the original jump and observe a fifth store
+    # and then a precise illegal-instruction fault.
+    collide = 260
+    words = (
+        addi(6, 0, 0), addi(7, 0, 4), jal(0, 4),
+        jal(0, 4),
+        addi(6, 6, 1), store(3, 6, 31, 0), branch(4, 6, 7, -12),
+        branch(0, 6, 7, (collide - 7) * 4),
+        0,
+        *((0,) * (collide - 9)),
+        addi(14, 14, 1), jal(0, (3 - collide - 1) * 4),
+    )
+    yield Case("reused-successor-collision", words, terminal=True), 1024
+
 
 def failure(kind, actual, expected):
     raise AssertionError({"kind": kind, "xenarch": actual, "qemu": expected})
@@ -106,6 +122,10 @@ def compare(case, budget, probe, qemu, directory, mode):
         assert multi and events[0]["retired"] > events[0]["native_retired"], events
     if case.name == "adaptive-guard":
         assert guards == 1 and final["fault"] == {"cause": "load-access-fault", "value": DATA - 8}, final
+    if case.name == "reused-successor-collision":
+        assert final["fault"] == {"cause": "illegal-instruction", "value": 0}, final
+        assert final["pc"] == TEXT + 4 * (len(case.setup()) + 8), final
+        assert final["registers"][6] == 5 and bytes.fromhex(final["memory"])[:8] == b"\x05" + bytes(7), final
     assert budget == final["retired"] or final["fault"] or final["exit"] is not None, final
 
     with reference(qemu, fixture, directory, "rv64,c=true" if mixed else CPU) as (rsp, process):
@@ -185,7 +205,8 @@ def main(probe, qemu, directory):
     native = [(case, budget, "native-blocks") for case, budget in fixtures]
     adaptive = [(case, budget, "adaptive-blocks") for case, budget in fixtures
                 if (case.name == "cached-budget" and budget in (45, 1024)) or
-                (case.name == "mixed-width-loop" and budget in (23, 1024))]
+                (case.name == "mixed-width-loop" and budget in (23, 1024)) or
+                case.name == "reused-successor-collision"]
     guard = Case("adaptive-guard", (
         addi(5, 31, 8), jal(0, 4), immediate(0x03, 6, 3, 5, 0), addi(5, 5, -8), jal(0, -8),
     ), terminal=True)
