@@ -404,3 +404,19 @@
   build directories. Reviewed the project license and upstream attribution.
 - Await owner approval for integration, tagging and publication. The
   [candidate guide](docs/V0.3.md) records current support and reproduction.
+
+## v0.4 staged dynamic linking
+
+- Both guests run their pinned upstream musl 1.2.5 interpreter from the
+  staged namespace. PIE, transitive dependencies, library TLS and
+  constructor/destructor order, private file mapping and upstream sbase
+  `cat` matched pinned QEMU stdout, stderr and status on all four backends.
+- Added range edits, bounded file mappings and RELRO protection. Executable
+  edits clear decoded and native caches. Data-only edits use versioned
+  native dependency checks. Tested malformed ELF, missing and incompatible
+  dependencies, mapping splits and replacement at a previously cached PC.
+- Optimized and ASan/UBSan core and dynamic fixtures passed. Local leak
+  detection was disabled. The static release applications, 95 selected
+  architectural signatures, both reservation sequences, 52 RV64 block-exit
+  runs, 86 AArch64 cases and 76 RV64 native instruction fixtures passed
+  against the pinned references. Reproduce with `make dynamic-app`.

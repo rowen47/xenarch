@@ -34,14 +34,17 @@ flowchart LR
 
 The step backend fetches and lowers one instruction per retirement attempt. Each cached block contains up to 16 lowered instructions. The per-run cache starts with 256 direct-mapped entries. A Linux process running in eager native or adaptive mode can promote to a two-way table with 2,048 entries after sustained collisions. A branch, jump, environment effect or fetch/decode fault ends a block. Deferred faults become observable only if execution reaches them with budget remaining.
 
-Fixed executable permissions keep decoded text valid. Mapping syscalls end the
-block. Each native prefix records the base and version of data regions whose
+Mapping syscalls end the block. Any addition, replacement, removal or
+permission edit involving executable memory clears the run-local decoded
+and native caches before the next fetch. Each native prefix records the base and version of data regions whose
 host pointers it embeds. A change in the address space causes the dispatcher
 to check those dependencies before its next dispatch. Removal makes the
 recorded region absent. Growth, shrinkage, relocation, guard changes and a
 new mapping at the same base receive a new version. This protects pointers,
 range checks and permissions while keeping decoded IR and unaffected native
-prefixes in the cache. The scan still has a cost proportional to cache size
+prefixes in the cache across data-only changes. Region edits prepare new
+boundary pieces before replacing the old nodes, and every affected backing
+gets a fresh version. The scan still has a cost proportional to cache size
 when a mapping changes.
 
 The native backend lowers a prefix of each block. A leaf function returns

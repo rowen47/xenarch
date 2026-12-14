@@ -111,3 +111,7 @@ lua-app: $(BUILD)/xenarch
 .PHONY: sqlite-app
 sqlite-app: $(BUILD)/xenarch
 	$(PYTHON) tests/sqlite_app.py $(BUILD)/xenarch $(QEMU_REFERENCE) $(QEMU_AARCH64) $(APP_ARCHIVES) $(RUNTIME_PACKAGES) $(BUILD)/sqlite-app
+
+.PHONY: dynamic-app
+dynamic-app: $(BUILD)/xenarch
+	$(PYTHON) tests/dynamic_app.py $(BUILD)/xenarch $(QEMU_REFERENCE) $(QEMU_AARCH64) $(APP_ARCHIVES) $(RUNTIME_PACKAGES) $(BUILD)/dynamic-app --sbase $(DYNAMIC_APP_ARGS)

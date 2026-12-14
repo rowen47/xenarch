@@ -29,6 +29,7 @@ bool Memory::map(std::uint64_t base, std::uint64_t size, unsigned permissions,
     regions_.emplace_hint(next, base, std::move(region));
     used_ += static_cast<std::size_t>(size);
     ++mapping_generation_;
+    if ((permissions & static_cast<unsigned>(Access::execute)) != 0) ++executable_generation_;
     clear_reservation();
     return true;
 }
@@ -86,6 +87,74 @@ bool Memory::guard_data_prefix(std::uint64_t base, std::uint64_t size) {
     data.guard_prefix = prefix;
     data.version = mapping_generation_ + 1;
     ++mapping_generation_;
+    clear_reservation();
+    return true;
+}
+
+bool Memory::protect(std::uint64_t base, std::uint64_t size, unsigned permissions) {
+    return edit(base, size, Edit::protect, permissions);
+}
+
+bool Memory::unmap(std::uint64_t base, std::uint64_t size) {
+    return edit(base, size, Edit::unmap, 0);
+}
+
+bool Memory::replace(std::uint64_t base, std::uint64_t size, unsigned permissions,
+                     std::span<const std::uint8_t> initial) {
+    return edit(base, size, Edit::replace, permissions, initial);
+}
+
+bool Memory::edit(std::uint64_t base, std::uint64_t size, Edit kind, unsigned permissions,
+                  std::span<const std::uint8_t> initial) {
+    if (size == 0 || size > std::numeric_limits<std::uint64_t>::max() - base ||
+        permissions > 7 || (permissions & 6U) == 6U || initial.size() > size) return false;
+    const auto end = base + size;
+    auto first = regions_.upper_bound(base);
+    if (first == regions_.begin()) return false;
+    --first;
+    if (base - first->first >= first->second.bytes.size()) return false;
+    auto last = first;
+    auto cursor = base;
+    constexpr auto execute = static_cast<unsigned>(Access::execute);
+    bool executable = (permissions & execute) != 0;
+    while (cursor < end) {
+        if (last == regions_.end() || last->first > cursor) return false;
+        executable |= (last->second.permissions & execute) != 0;
+        cursor = last->first + last->second.bytes.size();
+        ++last;
+    }
+
+    // Allocate all replacement nodes before changing the live address space.
+    std::map<std::uint64_t, Region> prepared;
+    const auto version = mapping_generation_ + 1;
+    for (auto region = first; region != last; ++region) {
+        const auto start = region->first;
+        const auto stop = start + region->second.bytes.size();
+        const auto slice = [&](std::uint64_t from, std::uint64_t to, unsigned access) {
+            if (from == to) return;
+            const auto offset = static_cast<std::size_t>(from - start);
+            const auto count = static_cast<std::size_t>(to - from);
+            const auto bytes = std::span(region->second.bytes).subspan(offset, count);
+            const auto guard = region->second.guard_prefix;
+            const auto prefix = guard > offset ? std::min(count, guard - offset) : 0;
+            prepared.emplace(from, Region{{bytes.begin(), bytes.end()}, access, prefix, version});
+        };
+        const auto left = std::max(start, base);
+        const auto right = std::min(stop, end);
+        slice(start, left, region->second.permissions);
+        if (kind == Edit::protect) slice(left, right, permissions);
+        slice(right, stop, region->second.permissions);
+    }
+    if (kind == Edit::replace) {
+        Region replacement{std::vector<std::uint8_t>(static_cast<std::size_t>(size)), permissions, 0, version};
+        std::ranges::copy(initial, replacement.bytes.begin());
+        prepared.emplace(base, std::move(replacement));
+    }
+    regions_.erase(first, last);
+    regions_.merge(prepared);
+    if (kind == Edit::unmap) used_ -= static_cast<std::size_t>(size);
+    ++mapping_generation_;
+    if (executable) ++executable_generation_;
     clear_reservation();
     return true;
 }

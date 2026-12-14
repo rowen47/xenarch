@@ -30,7 +30,14 @@ public:
     bool remap_data(std::uint64_t base, std::uint64_t destination, std::uint64_t size);
     /// Replace an existing data prefix with zeroed, inaccessible bytes.
     bool guard_data_prefix(std::uint64_t base, std::uint64_t size);
+    /// Change permissions, remove, or replace a fully mapped range. Changes
+    /// may split regions. Replacement bytes are copied and the tail is zeroed.
+    bool protect(std::uint64_t base, std::uint64_t size, unsigned permissions);
+    bool unmap(std::uint64_t base, std::uint64_t size);
+    bool replace(std::uint64_t base, std::uint64_t size, unsigned permissions,
+                 std::span<const std::uint8_t> initial);
     std::uint64_t mapping_generation() const { return mapping_generation_; }
+    std::uint64_t executable_generation() const { return executable_generation_; }
     bool allows(std::uint64_t address, std::size_t size, Access access) const;
     bool read(std::uint64_t address, std::span<std::uint8_t> destination) const;
     bool write(std::uint64_t address, std::span<const std::uint8_t> source);
@@ -55,6 +62,10 @@ private:
     std::size_t capacity_{default_capacity};
     std::size_t used_{};
     std::uint64_t mapping_generation_{};
+    std::uint64_t executable_generation_{};
+    enum class Edit { protect, unmap, replace };
+    bool edit(std::uint64_t base, std::uint64_t size, Edit kind, unsigned permissions,
+              std::span<const std::uint8_t> initial = {});
     struct Reservation { std::uint64_t address; unsigned width; };
     Reservation reservation_{};
     bool copy_out(std::uint64_t address, std::span<std::uint8_t> destination,

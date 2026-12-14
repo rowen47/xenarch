@@ -737,6 +737,75 @@ void reservation_boundaries() {
           resumed.cpu.reg(6) == 1 && guest_word(resumed.memory, data) == 101 && !resumed.memory.has_reservation());
 }
 
+void mapped_region_edits() {
+    Memory memory(32);
+    constexpr std::array<std::uint8_t, 8> original{1, 2, 3, 4, 5, 6, 7, 8};
+    check(memory.map(16, original.size(), r | w, original));
+    check(memory.map(24, original.size(), r | w, original));
+    const auto generation = memory.mapping_generation();
+    check(!memory.protect(19, 14, r) && !memory.protect(16, 1, w | x));
+    check(!memory.replace(15, 4, r, {}) && !memory.unmap(30, 3));
+    check(memory.mapping_generation() == generation && memory.allows(16, 16, Access::write));
+    memory.reserve(19, 1);
+    check(memory.protect(19, 8, r) && !memory.has_reservation());
+    check(memory.allows(16, 3, Access::write) && !memory.allows(18, 2, Access::write));
+    check(memory.allows(27, 5, Access::write));
+    std::array<std::uint8_t, 8> readback{};
+    check(memory.read(16, readback) && readback == original);
+    const auto executable = memory.executable_generation();
+    check(memory.replace(20, 8, r | x, std::span(original).first(2)));
+    check(memory.executable_generation() == executable + 1 && memory.allows(20, 8, Access::execute));
+    check(!memory.allows(19, 2, Access::execute) && !memory.allows(20, 8, Access::write));
+    check(memory.read(20, readback) && readback == std::array<std::uint8_t, 8>{1, 2});
+    check(memory.unmap(22, 4) && memory.executable_generation() == executable + 2);
+    check(!memory.allows(20, 8, Access::read) && memory.map(22, 4, r));
+}
+
+void dynamic_code_replacement() {
+    constexpr auto address = anonymous_mapping_base;
+    constexpr auto entry = address + 256;
+    for (const auto executable : {true, false}) {
+        const auto call = imm(0x67, 0, 0, 5, 4);
+        auto machine = program({call, 0x73, call, 0x00100073});
+        std::vector<std::uint8_t> bytes(264);
+        bytes[0] = 0x7f;
+        bytes[1] = 'E';
+        bytes[2] = 'L';
+        bytes[3] = 'F';
+        bytes[4] = 2;
+        bytes[5] = 1;
+        bytes[6] = 1;
+        put(bytes, 16, 2, 3); // ET_DYN
+        put(bytes, 18, 2, 243);
+        put(bytes, 256, 4, imm(0x13, 0, 11, 6, 0));
+        put(bytes, 260, 4, imm(0x67, 0, 0, 0, 5));
+        check(machine.memory.map(address, 4096, r | x, bytes));
+        put(bytes, 256, 4, imm(0x13, 0, 22, 6, 0));
+        auto& process = machine.process.emplace();
+        process.dynamic = true;
+        process.files.push_back({"/controlled.so", std::move(bytes)});
+        process.descriptors[0] = LinuxProcess::Descriptor{0};
+        machine.cpu.set_reg(4, entry);
+        machine.cpu.set_reg(10, address);
+        machine.cpu.set_reg(11, 4096);
+        machine.cpu.set_reg(12, executable ? r | x : r);
+        machine.cpu.set_reg(13, 0x12); // MAP_PRIVATE | MAP_FIXED
+        machine.cpu.set_reg(14, 3);
+        machine.cpu.set_reg(17, 222);
+        TranslationProfile profile;
+        const auto result = run_selected(machine, {.instruction_limit = 16, .profile = &profile,
+                                                   .adaptive = {.hot_threshold = 1}});
+        fault_is(result, executable ? Cause::breakpoint : Cause::instruction_access,
+                 executable ? base + 12 : entry);
+        check(machine.cpu.pc == (executable ? base + 12 : entry));
+        check(result.retired == (executable ? 7 : 5) && machine.cpu.reg(6) == (executable ? 22 : 11));
+        check(machine.cpu.reg(10) == address);
+#if defined(__linux__) && defined(__x86_64__)
+        if (backend == Backend::native || backend == Backend::adaptive) check(profile.native_invalidations != 0);
+#endif
+    }
+}
+
 void native_mapping_change() {
     for (const auto& [syscall, growth] : {std::pair{214U, false}, {214U, true}, {215U, false},
                                           {216U, false}, {222U, false}, {0U, false}}) {
@@ -1043,6 +1112,8 @@ int main(int argc, char** argv) {
     if (backend == Backend::adaptive) adaptive_tiering();
     process_cache_mapping_change();
     reservation_boundaries();
+    mapped_region_edits();
+    dynamic_code_replacement();
     compressed_instructions();
     shared_cache_profiles();
     aarch64_memory_boundaries();

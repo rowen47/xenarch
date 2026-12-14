@@ -62,14 +62,15 @@ public:
         return selected;
     }
 
-    void invalidate(const Memory& memory, TranslationProfile* profile) {
+    void invalidate(const Memory& memory, TranslationProfile* profile, bool executable_changed) {
         for (auto& block : entries_) {
-            if (block.native.mapping && !block.native.valid_for(memory)) {
+            if (block.native.mapping && (executable_changed || !block.native.valid_for(memory))) {
                 if (profile) ++profile->native_invalidations;
                 block.native = {};
                 block.attempted = false;
                 block.poor_exits = 0;
             }
+            if (executable_changed) block.size = 0;
         }
     }
 
@@ -211,14 +212,16 @@ RunResult run_cached(Machine& machine, const RunOptions& options, std::size_t na
             if constexpr (profiling) ++profile->portable_entries;
             machine.cpu.pc = pc;
             const auto generation = machine.memory.mapping_generation();
+            const auto executable_generation = machine.memory.executable_generation();
             for (; i < block.size && result.retired < options.instruction_limit; ++i) {
                 if (!execute(machine, block.instructions[i], guest.instruction_alignment, options, output_used, result)) return result;
             }
-            // Guest mapping syscalls only change data mappings. The decoded
-            // text stays valid. Recheck every embedded data-window identity.
+            // Mapping syscalls end the block. Drop decoded text after an
+            // executable mapping change and recheck embedded data windows.
             if (generation != machine.memory.mapping_generation()) {
                 if constexpr (profiling) ++profile->mapping_changes;
-                cache.invalidate(machine.memory, profile);
+                cache.invalidate(machine.memory, profile,
+                                 executable_generation != machine.memory.executable_generation());
             }
             native_ready = !machine.memory.has_reservation();
             pc = machine.cpu.pc;

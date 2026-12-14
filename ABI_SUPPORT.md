@@ -49,7 +49,37 @@ retain natural alignment and SP-based addressing retains the independent
 
 Up to 16 immutable named inputs can be preloaded, with 1 MiB total. Names
 are opaque and the guest cannot resolve them through the host filesystem.
-Unlisted syscall numbers still fault explicitly. Dynamic linking, threads,
-signal delivery, file metadata APIs and general libc compatibility are outside this
-profile. The verified musl profile runs four unmodified sbase utilities,
+Unlisted syscall numbers still fault explicitly. Threads, signal delivery
+and general libc compatibility are outside this profile. The verified
+static musl profile runs four unmodified sbase utilities,
 including their original formatted diagnostics. [Application matrix](docs/STATIC_APP.md)
+
+## v0.4 staged dynamic profile
+
+Opt-in Linux processes may load an ET_EXEC or PIE with a `PT_INTERP` naming
+`/lib/ld-musl-riscv64-sf.so.1` or `/lib/ld-musl-aarch64.so.1`, matching the
+guest profile. Stage the interpreter by that exact guest name. PIE and
+interpreter load biases are fixed at `0x100000000` and `0x200000000`.
+The loader maps disjoint page-rounded segments and starts at the interpreter's
+entry, with `AT_BASE` identifying its bias and the remaining ELF auxv fields
+describing the main program. The guest loader performs relocations, TLS and
+symbol resolution. The static entry and syscall paths retain their policy.
+
+Dynamic processes gain `F_GETFD`, `F_SETFD` and `fstat` for staged descriptors.
+Private file mappings copy staged bytes into guest-owned storage. The last
+partial page is zero-filled and later pages are inaccessible until replaced.
+Executable file mappings require a compatible staged ELF64 shared image.
+Fixed replacements and partial unmaps are confined to already mapped ranges
+in the bounded arena, except for the existing malloc heap guard. `mprotect`
+narrows existing permissions, including sealing relocations. W|X mappings
+remain prohibited.
+The dynamic profile currently supports neither address-hole reuse nor
+general `MAP_FIXED_NOREPLACE`; `mremap` retains whole anonymous mapping
+semantics. An edited anonymous extent may lose its whole-mapping tracking.
+
+Run `make dynamic-app` with the pinned local tools and archives from the
+[application setup](docs/STATIC_APP.md). The fixture stages the guest loader
+and the exact dependency names. It checks PIE startup, calls, transitive
+dependencies, global data, constructors, destructors, TLS and the mapping ABI
+against pinned QEMU. It also builds upstream sbase `cat` dynamically for
+both guests.
