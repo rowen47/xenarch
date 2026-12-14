@@ -382,3 +382,33 @@ PYTHONPATH=tests taskset -c 8 python3 tools/benchmark_adaptive.py \
 
 The optional threshold experiment used `--samples 3 --threshold 4
 --threshold 16 --threshold 64`, with output in `build/v03-adaptive-trials.json`.
+
+## v0.3 native dispatch
+
+The same seven-sample method compared `23893ac` with the dispatch change
+using `--checkpoint build/xenarch-23893ac --backends blocks native
+--threshold 64`. The common guest outputs, exit status and Xenarch retirement
+counts matched. Median end-to-end milliseconds follow. Raw ranges and
+counter profiles are in `build/v03-dispatch-final.json`.
+
+| Workload | v0.2 native | Native before → after | Blocks before → after | Adaptive before → after | QEMU |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| RV64 graph | 33.24 | 33.88 → 33.66 | 180.54 → 182.03 | 38.82 → 39.47 | 10.02 |
+| RV64 kernels | 4.65 | 4.68 → 4.69 | 17.59 → 17.65 | 4.78 → 4.84 | 3.13 |
+| AArch64 graph | 33.87 | 36.37 → 32.90 | 196.86 → 197.92 | 39.11 → 36.60 | 12.97 |
+| AArch64 kernels | 6.35 | 6.70 → 6.63 | 18.12 → 17.39 | 6.74 → 6.55 | 3.92 |
+
+Eager graph profiles still show 6.18 million RV64 or 4.97 million AArch64
+native entries, 31 compilation attempts and 31 cache misses per guest.
+Mapping changes, guard misses and replacements were zero. Holding the PC in
+the dispatcher removes a store and subsequent load across native calls.
+Dynamic guest register transfers were outside the measurement. Static
+emitted guest register access counts stayed constant and emitted code shrank
+by 23% on RV64 and 21% on AArch64.
+
+Eager native Lua, sustained Lua, SQLite and sorting medians improved by
+2–6% on both guests. Adaptive AArch64 SQLite moved from 19.08 to 19.44 ms
+with overlapping ranges, and adaptive RV64 graph was about 2% slower.
+AArch64 eager graph ranges were 35.93–38.10 ms before and 32.27–35.48 ms
+after. RV64 eager graph ranges overlapped at 33.36–33.93 ms before and
+33.44–34.13 ms after. Direct chaining remains a follow-up experiment.

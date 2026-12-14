@@ -337,6 +337,16 @@ void faults_and_limits() {
     if (backend == Backend::native) check(result.native_retired == 16);
 #endif
 
+    auto successor = program({jump(0, 8), 0, imm(0x13, 0, 7), 0x00100073});
+    result = run_selected(successor, {.instruction_limit = 1, .adaptive = {.hot_threshold = 1}});
+    check(result.stop == Stop::instruction_limit && result.retired == 1 && successor.cpu.pc == base + 8);
+#if defined(__linux__) && defined(__x86_64__)
+    if (backend == Backend::native || backend == Backend::adaptive) check(result.native_retired == 1);
+#endif
+    result = run_selected(successor);
+    fault_is(result, Cause::breakpoint, base + 12);
+    check(result.retired == 1 && successor.cpu.pc == base + 12 && successor.cpu.reg(3) == 7);
+
     auto tracing = program({0x13, 0});
     std::ostringstream trace;
     result = run_selected(tracing, {.trace = &trace});

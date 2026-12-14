@@ -357,3 +357,20 @@
   isolate the cost of short native exits on Paths and measure a safe reduction
   in dispatch transitions. Cache scans and portable execution remain visible
   on long-running applications. See [benchmark methodology and ranges](BENCHMARKS.md#v03-adaptive-execution).
+
+## v0.3 native dispatch
+
+- Carry the successor PC between native calls and publish it before observation,
+  checked execution and budget returns. Use shorter flag-preserving x86-64
+  immediates when the value fits in 32 unsigned bits.
+- AArch64 eager graph time fell from 36.37 to 32.90 ms versus `23893ac`.
+  RV64 was within the sample ranges at 33.66 versus 33.88 ms. Both still use
+  one dispatcher transition per generated block.
+- Optimized and ASan/UBSan suites passed on all four backends. Local leak
+  detection was disabled. Pinned QEMU verification passed 76 RV64 instruction
+  fixtures, 50 RV64 block-exit runs, 86 AArch64 cases and both reservation
+  sequences. All 95 selected architectural signatures and both compiled C
+  workload oracles matched.
+- Next, prototype bounded successor dispatch against the same counter set.
+  Resolve successors through the live cache, and require an explicit budget
+  and dispatch exit before any slow path can evict code or change mappings.

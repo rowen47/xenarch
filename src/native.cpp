@@ -5,6 +5,7 @@
 #include <bit>
 #include <chrono>
 #include <cstring>
+#include <limits>
 #include <iterator>
 #include <sys/mman.h>
 #include <unistd.h>
@@ -213,8 +214,14 @@ private:
     }
 
     void constant(unsigned host, std::uint64_t value) {
-        emit({0x48, static_cast<std::uint8_t>(0xb8 + host)}); // movabs r64,imm64
-        little(value, 8);
+        const auto opcode = static_cast<std::uint8_t>(0xb8 + host);
+        if (value <= std::numeric_limits<std::uint32_t>::max()) {
+            emit({opcode}); // mov r32,imm32 zero-extends without changing flags.
+            little(value, 4);
+        } else {
+            emit({0x48, opcode}); // movabs r64,imm64
+            little(value, 8);
+        }
     }
 
     void operand(unsigned host, const Operand& value) {

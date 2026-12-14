@@ -92,14 +92,13 @@ bool ends_block(const FetchResult& entry) {
 
 /// Translation can discover later faults early. Only the executor publishes a
 /// fault, after prior instructions have retired and if the budget permits it.
-void translate(Block& block, const Machine& machine, const GuestFrontend& guest) {
-    block.start = machine.cpu.pc;
+void translate(Block& block, const Machine& machine, const GuestFrontend& guest, std::uint64_t pc) {
+    block.start = pc;
     block.size = 0;
     block.native = {};
     block.visits = 0;
     block.poor_exits = 0;
     block.attempted = false;
-    auto pc = block.start;
     for (auto& entry : block.instructions) {
         entry = fetch_instruction(machine, guest, pc);
         ++block.size;
@@ -133,8 +132,11 @@ RunResult run_cached(Machine& machine, const RunOptions& options, std::size_t na
     auto attempts_left = options.adaptive.max_compile_attempts;
     auto executable_left = options.adaptive.max_executable_bytes;
     const auto threshold = std::max(1U, options.adaptive.hot_threshold);
+    // Keep the successor from the native ABI in the dispatcher. Publish it
+    // before checked execution, observers and the return to the caller.
+    auto pc = machine.cpu.pc;
     while (result.retired < options.instruction_limit) {
-        const auto key = machine.cpu.pc;
+        const auto key = pc;
         auto& block = cache.entry(key, cache_shift);
         const bool hit = block.size != 0 && block.start == key;
         if constexpr (profiling) {
@@ -142,19 +144,21 @@ RunResult run_cached(Machine& machine, const RunOptions& options, std::size_t na
             profile->cache_misses += !hit;
             profile->cache_replacements += !hit && block.size != 0;
         }
-        if (!hit) translate(block, machine, guest);
-        if constexpr (adaptive) {
-            if (!block.attempted && native_limit != 0 && attempts_left != 0 && executable_left != 0) {
-                if (block.visits < threshold) ++block.visits;
-                if (block.visits == threshold && native_ready &&
-                    block.size <= options.instruction_limit - result.retired) {
-                    --attempts_left;
-                    compile(block, machine, native_limit, profile, executable_left);
-                    executable_left -= block.native.mapped_bytes;
+        if (!hit) translate(block, machine, guest, key);
+        if (block.native.instructions == 0 && !block.attempted && native_limit != 0) {
+            if constexpr (adaptive) {
+                if (attempts_left != 0 && executable_left != 0) {
+                    if (block.visits < threshold) ++block.visits;
+                    if (block.visits == threshold && native_ready &&
+                        block.size <= options.instruction_limit - result.retired) {
+                        machine.cpu.pc = pc;
+                        --attempts_left;
+                        compile(block, machine, native_limit, profile, executable_left);
+                        executable_left -= block.native.mapped_bytes;
+                    }
                 }
-            }
-        } else {
-            if (!block.attempted && native_limit != 0) {
+            } else {
+                machine.cpu.pc = pc;
                 compile(block, machine, native_limit, profile, std::numeric_limits<std::size_t>::max());
             }
         }
@@ -164,18 +168,21 @@ RunResult run_cached(Machine& machine, const RunOptions& options, std::size_t na
         // execution eligible without reloading the monitor on the hot path.
         if (block.native.instructions != 0 && block.native.instructions <= options.instruction_limit - result.retired &&
             native_ready) {
+            NativeCode::Exit exit;
             if constexpr (profiling) {
                 if ((profile->native_entries++ & 1023U) == 0) {
                     const auto start = Clock::now();
-                    i = block.native.execute(machine.cpu);
+                    exit = block.native.execute(machine.cpu);
                     ++profile->native_samples;
                     profile->native_sample_ns += elapsed_ns(start);
                 } else {
-                    i = block.native.execute(machine.cpu);
+                    exit = block.native.execute(machine.cpu);
                 }
             } else {
-                i = block.native.execute(machine.cpu);
+                exit = block.native.execute(machine.cpu);
             }
+            pc = exit.pc;
+            i = static_cast<std::size_t>(exit.retired);
             const bool guard_miss = i < block.native.instructions;
             result.retired += i;
             result.native_retired += i;
@@ -184,6 +191,7 @@ RunResult run_cached(Machine& machine, const RunOptions& options, std::size_t na
                 block.native.memory_instructions;
             result.native_guard_misses += guard_miss;
             if (options.observe_native) {
+                machine.cpu.pc = pc;
                 options.observe_native(machine, {key, result.retired, result.native_retired,
                                                  result.native_memory_retired, guard_miss});
                 native_ready = !machine.memory.has_reservation();
@@ -201,6 +209,7 @@ RunResult run_cached(Machine& machine, const RunOptions& options, std::size_t na
         }
         if (i < block.size) {
             if constexpr (profiling) ++profile->portable_entries;
+            machine.cpu.pc = pc;
             const auto generation = machine.memory.mapping_generation();
             for (; i < block.size && result.retired < options.instruction_limit; ++i) {
                 if (!execute(machine, block.instructions[i], guest.instruction_alignment, options, output_used, result)) return result;
@@ -212,8 +221,10 @@ RunResult run_cached(Machine& machine, const RunOptions& options, std::size_t na
                 cache.invalidate(machine.memory, profile);
             }
             native_ready = !machine.memory.has_reservation();
+            pc = machine.cpu.pc;
         }
     }
+    machine.cpu.pc = pc;
     return result;
 }
 
