@@ -16,7 +16,7 @@ bool number(std::string_view text, std::uint64_t& value) {
 }
 
 void usage(std::ostream& output) {
-    output << "Usage: xenarch [--backend interpreter|blocks|native] [--trace] [--stats]\n"
+    output << "Usage: xenarch [--backend interpreter|blocks|native] [--trace] [--stats] [--profile]\n"
               "               [--max-instructions N] [--max-output N]\n"
               "               [--linux [--env NAME=VALUE] [--file GUEST HOST]] ELF [ARG ...]\n";
 }
@@ -35,6 +35,7 @@ std::optional<std::vector<std::uint8_t>> read_file(const char* path, std::size_t
 
 int main_run(int argc, char** argv) {
     xenarch::RunOptions options;
+    xenarch::TranslationProfile profile;
     const char* image_path = nullptr;
     bool stats = false;
     bool positional = false;
@@ -84,6 +85,9 @@ int main_run(int argc, char** argv) {
                 return 125;
             }
         } else if (!positional && arg == "--stats") {
+            stats = true;
+        } else if (!positional && arg == "--profile") {
+            options.profile = &profile;
             stats = true;
         } else if (!positional && (arg == "--max-instructions" || arg == "--max-output")) {
             std::uint64_t value{};
@@ -149,6 +153,25 @@ int main_run(int argc, char** argv) {
                       << "native-memory-retired=" << result.native_memory_retired << '\n'
                       << "native-guard-misses=" << result.native_guard_misses << '\n';
         }
+    }
+    if (options.profile) {
+        std::cerr << "cache-hits=" << profile.cache_hits << '\n'
+                  << "cache-misses=" << profile.cache_misses << '\n'
+                  << "cache-replacements=" << profile.cache_replacements << '\n'
+                  << "mapping-changes=" << profile.mapping_changes << '\n'
+                  << "native-invalidations=" << profile.native_invalidations << '\n'
+                  << "native-entries=" << profile.native_entries << '\n'
+                  << "portable-entries=" << profile.portable_entries << '\n'
+                  << "compile-attempts=" << profile.compile_attempts << '\n'
+                  << "compiled-blocks=" << profile.compiled_blocks << '\n'
+                  << "compile-ns=" << profile.compile_ns << '\n'
+                  << "allocation-ns=" << profile.allocation_ns << '\n'
+                  << "code-bytes=" << profile.code_bytes << '\n'
+                  << "executable-bytes=" << profile.executable_bytes << '\n'
+                  << "emitted-register-loads=" << profile.register_loads << '\n'
+                  << "emitted-register-stores=" << profile.register_stores << '\n'
+                  << "native-samples=" << profile.native_samples << '\n'
+                  << "native-sample-ns=" << profile.native_sample_ns << '\n';
     }
     switch (result.stop) {
     case xenarch::Stop::exited: return result.exit_status;

@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <array>
 #include <bit>
+#include <chrono>
 #include <vector>
 
 namespace xenarch::detail {
@@ -13,6 +14,12 @@ constexpr std::size_t compact_entries = 256;
 constexpr unsigned process_set_bits = 10;
 constexpr std::size_t process_sets = std::size_t{1} << process_set_bits;
 constexpr unsigned promotion_replacements = 128;
+using Clock = std::chrono::steady_clock;
+
+std::uint64_t elapsed_ns(Clock::time_point start) {
+    return static_cast<std::uint64_t>(
+        std::chrono::duration_cast<std::chrono::nanoseconds>(Clock::now() - start).count());
+}
 
 struct Block {
     std::uint64_t start{};
@@ -51,8 +58,9 @@ public:
         return selected;
     }
 
-    void clear() {
+    void clear(TranslationProfile* profile) {
         for (auto& block : entries_) {
+            if (profile && block.native.mapping) ++profile->native_invalidations;
             block.size = 0;
             block.native = {};
         }
@@ -77,7 +85,8 @@ bool ends_block(const FetchResult& entry) {
 
 /// Translation can discover later faults early. Only the executor publishes a
 /// fault, after prior instructions have retired and if the budget permits it.
-void translate(Block& block, Machine& machine, const GuestFrontend& guest, std::size_t native_limit) {
+void translate(Block& block, Machine& machine, const GuestFrontend& guest, std::size_t native_limit,
+               TranslationProfile* profile) {
     block.start = machine.cpu.pc;
     block.size = 0;
     block.native = {};
@@ -90,13 +99,19 @@ void translate(Block& block, Machine& machine, const GuestFrontend& guest, std::
     }
     if (native_limit != 0) {
         const auto prefix = std::span(block.instructions).first(std::min(block.size, native_limit));
-        block.native = NativeCode::compile(prefix, machine, block.start);
+        const auto start = profile ? Clock::now() : Clock::time_point{};
+        block.native = NativeCode::compile(prefix, machine, block.start, profile);
+        if (profile) {
+            ++profile->compile_attempts;
+            profile->compile_ns += elapsed_ns(start);
+        }
     }
 }
 
-template<bool allow_promotion>
+template<bool allow_promotion, bool profiling>
 RunResult run_cached(Machine& machine, const RunOptions& options, std::size_t native_limit) {
     RunResult result;
+    auto* const profile = profiling ? options.profile : nullptr;
     std::size_t output_used{};
     // Execution owns this cache. Guest stores cannot write executable regions.
     BlockCache<allow_promotion> cache;
@@ -106,14 +121,31 @@ RunResult run_cached(Machine& machine, const RunOptions& options, std::size_t na
     while (result.retired < options.instruction_limit) {
         const auto key = machine.cpu.pc;
         auto& block = cache.entry(key, cache_shift);
-        if (block.size == 0 || block.start != key) translate(block, machine, guest, native_limit);
+        const bool hit = block.size != 0 && block.start == key;
+        if constexpr (profiling) {
+            profile->cache_hits += hit;
+            profile->cache_misses += !hit;
+            profile->cache_replacements += !hit && block.size != 0;
+        }
+        if (!hit) translate(block, machine, guest, native_limit, profile);
         std::size_t i{};
         // Only checked execution can establish a reservation. A generated
         // prefix is entered with none, so a complete prefix leaves native
         // execution eligible without reloading the monitor on the hot path.
         if (block.native.instructions != 0 && block.native.instructions <= options.instruction_limit - result.retired &&
             native_ready) {
-            i = block.native.execute(machine.cpu);
+            if constexpr (profiling) {
+                if ((profile->native_entries++ & 1023U) == 0) {
+                    const auto start = Clock::now();
+                    i = block.native.execute(machine.cpu);
+                    ++profile->native_samples;
+                    profile->native_sample_ns += elapsed_ns(start);
+                } else {
+                    i = block.native.execute(machine.cpu);
+                }
+            } else {
+                i = block.native.execute(machine.cpu);
+            }
             const bool guard_miss = i < block.native.instructions;
             result.retired += i;
             result.native_retired += i;
@@ -128,13 +160,17 @@ RunResult run_cached(Machine& machine, const RunOptions& options, std::size_t na
             }
         }
         if (i < block.size) {
+            if constexpr (profiling) ++profile->portable_entries;
             const auto generation = machine.memory.mapping_generation();
             for (; i < block.size && result.retired < options.instruction_limit; ++i) {
                 if (!execute(machine, block.instructions[i], guest.instruction_alignment, options, output_used, result)) return result;
             }
             // A mapping syscall ends its block. Discard old backing pointers
             // before the next block can enter generated code.
-            if (generation != machine.memory.mapping_generation()) cache.clear();
+            if (generation != machine.memory.mapping_generation()) {
+                if constexpr (profiling) ++profile->mapping_changes;
+                cache.clear(profile);
+            }
             native_ready = !machine.memory.has_reservation();
         }
     }
@@ -147,8 +183,12 @@ RunResult run_blocks(Machine& machine, const RunOptions& options) {
     if (options.instruction_limit == 0) return {};
     const auto native_limit = options.backend == Backend::native && !options.trace
         ? static_cast<std::size_t>(std::min<std::uint64_t>(block_length, options.instruction_limit)) : 0;
-    if (native_limit != 0 && machine.process) return run_cached<true>(machine, options, native_limit);
-    return run_cached<false>(machine, options, native_limit);
+    if (options.profile) {
+        if (native_limit != 0 && machine.process) return run_cached<true, true>(machine, options, native_limit);
+        return run_cached<false, true>(machine, options, native_limit);
+    }
+    if (native_limit != 0 && machine.process) return run_cached<true, false>(machine, options, native_limit);
+    return run_cached<false, false>(machine, options, native_limit);
 }
 
 }

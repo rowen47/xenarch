@@ -32,7 +32,7 @@ struct NativeCode {
 #endif
     }
     static NativeCode compile(std::span<const FetchResult> block, Machine& machine,
-                              std::uint64_t pc);
+                              std::uint64_t pc, TranslationProfile* profile = nullptr);
 };
 
 }

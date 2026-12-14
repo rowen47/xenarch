@@ -330,3 +330,14 @@
   candidate includes the changelog and the owner's versioning policy.
 - Ready for separately approved integration and publication. Existing
   stable refs and release tags were preserved.
+
+## v0.3 native profiling
+
+- Added opt-in translation counters and timing, plus a matched two-guest
+  benchmark runner with a sustained Lua fixture. Core tests passed.
+- RV64 SQLite attempted 27,468 compilations (93.54 ms, with 66.36 ms in
+  executable setup) versus 31 (0.12 ms) for paths. Lua attempted 12,801
+  compilations. Full-cache clears invalidated 16,943 SQLite native blocks
+  and 8,708 Lua native blocks. Results are in `build/v03-baseline-profile.json`.
+- Next, defer cold compilation and retain translations across unrelated
+  mapping changes. Hardware counters are unavailable on this host.
