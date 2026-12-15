@@ -458,3 +458,21 @@
   The staged musl profile remains the v0.4 release scope. Keep the glibc
   loader policy and the RV64 floating-point and atomic work in separate
   verified milestones.
+
+## v0.4.0-experimental release candidate
+
+- Reject a `PT_INTERP` entry placed after a loadable segment. The
+  dynamic harness exercises the malformed order on RV64 and AArch64.
+  Reviewed mapping edits, W^X, generation tracking, staged descriptor
+  handling, loader auxv and single-threaded runtime TLS.
+- Optimized and ASan/UBSan core tests passed, as did the full optimized
+  dynamic matrix, the affected sanitized dynamic fixtures and the compiled
+  C workload comparisons. Local leak detection was disabled. Reused the
+  previously verified static application and architecture lockstep results
+  for unchanged paths. Both release demos passed. Rebuilding the startup,
+  transitive dependency and runtime-loading ELFs on both guests reproduced
+  all six SHA-256 hashes.
+- Tracked-file hygiene and attribution were checked. GitHub reported that
+  the configured origin is public, so the private-origin policy blocks
+  pushing the candidate and running its hosted CI. See the
+  [candidate guide](docs/V0.4.md).

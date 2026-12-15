@@ -58,7 +58,8 @@ including their original formatted diagnostics. [Application matrix](docs/STATIC
 
 Opt-in Linux processes may load an ET_EXEC or PIE with a `PT_INTERP` naming
 `/lib/ld-musl-riscv64-sf.so.1` or `/lib/ld-musl-aarch64.so.1`, matching the
-guest profile. Stage the interpreter by that exact guest name. PIE and
+guest profile. The interpreter header must precede every loadable segment.
+Stage the interpreter by that exact guest name. PIE and
 interpreter load biases are fixed at `0x100000000` and `0x200000000`.
 The loader maps disjoint page-rounded segments and starts at the interpreter's
 entry, with `AT_BASE` identifying its bias and the remaining ELF auxv fields

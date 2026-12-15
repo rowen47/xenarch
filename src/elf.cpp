@@ -151,12 +151,15 @@ std::variant<MappedImage, LoadError> map_image(Memory& memory, std::span<const s
     }
     const auto table = file.subspan(phoff, phnum * program_header_size);
     std::string interpreter;
+    bool preceding_load = false;
     for (std::size_t index = 0; index < phnum; ++index) {
         const auto header = table.subspan(index * program_header_size, program_header_size);
-        if (field(header, 0, 4) != PT_INTERP) continue;
+        const auto segment = field(header, 0, 4);
+        if (segment == PT_LOAD) preceding_load = true;
+        if (segment != PT_INTERP) continue;
         const auto offset = field(header, 8, 8);
         const auto size = field(header, 32, 8);
-        if (role != ImageRole::program || !interpreter.empty() || size < 2 || size > 256 ||
+        if (role != ImageRole::program || preceding_load || !interpreter.empty() || size < 2 || size > 256 ||
             !contains(file.size(), offset, size)) return LoadError{"invalid PT_INTERP declaration"};
         const auto bytes = file.subspan(offset, size);
         if (bytes.back() != 0 || std::ranges::find(bytes.first(size - 1), 0) != bytes.end() - 1) {

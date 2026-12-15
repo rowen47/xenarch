@@ -1,7 +1,7 @@
 # Xenarch
 
-Xenarch runs controlled RV64IM, RV64IMC and AArch64 static ELF programs on
-x86-64 Linux. It offers a step interpreter, portable blocks, eager native
+Xenarch runs controlled RV64IM, RV64IMC and AArch64 ELF programs on
+x86-64 Linux, including staged musl dynamic programs. It offers a step interpreter, portable blocks, eager native
 translation and adaptive execution. Native code covers selected register,
 direct control-flow and guarded-memory operations. All four backends share
 the same checked fallback, guest fault and syscall paths.
@@ -29,11 +29,13 @@ utilities, including numeric sort with stock musl, and seven applets from
 a minimal static BusyBox build on both architectures. It also runs tested
 paths in upstream Lua 5.4.9 and the SQLite 3.53.4 in-memory library. [Process ABI](ABI_SUPPORT.md) · [Application matrix](docs/STATIC_APP.md)
 
-The v0.4 development branch adds staged musl dynamic linking on both guests.
-`make dynamic-app DYNAMIC_APP_ARGS=--full` verifies the dynamic application
-matrix with the workspace-local toolchains and pinned QEMU. [Dynamic profile](ABI_SUPPORT.md#v04-staged-dynamic-profile)
+## v0.4.0-experimental release candidate
 
-## v0.3.0-experimental release candidate
+The candidate adds staged musl dynamic linking and runtime library loading on both guests.
+`make dynamic-app DYNAMIC_APP_ARGS=--full` verifies the dynamic application
+matrix with the workspace-local toolchains and pinned QEMU. [Release guide](docs/V0.4.md)
+
+## Adaptive execution and embedding
 
 `--backend adaptive` starts with portable blocks and promotes frequently visited
 blocks to native code on Linux x86-64. Use `--hot-threshold N` to override the

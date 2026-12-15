@@ -106,6 +106,12 @@ def verify_rejections(executable, work, sysroot, interpreter):
     headers = [offset + 56 * i for i in range(struct.unpack_from("<H", image, 56)[0])]
     interp = next(p for p in headers if struct.unpack_from("<I", image, p)[0] == 3)
     load = next(p for p in headers if struct.unpack_from("<I", image, p)[0] == 1)
+    misplaced = bytearray(image)
+    misplaced[interp:interp + 56] = image[load:load + 56]
+    misplaced[load:load + 56] = image[interp:interp + 56]
+    fixture = work / "late-interpreter.elf"
+    fixture.write_bytes(misplaced)
+    reject(fixture, b"invalid PT_INTERP", loader)
     for field, code, value, diagnostic in (
         (interp + 8, "<Q", len(image), b"invalid PT_INTERP"),
         (struct.unpack_from("<Q", image, interp + 8)[0] + 1, "<B", ord("x"), b"unsupported guest interpreter"),

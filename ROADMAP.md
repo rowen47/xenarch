@@ -1,17 +1,16 @@
 # Roadmap
 
-## v0.4 priorities
+## Independent priorities after v0.4
 
-1. Expand deterministic state comparison for mapping changes, exclusive
-   operations and mixed native/portable execution. Keep the v0.3 workload
-   suite as the baseline for every change.
-2. Select one pinned static application and measure its first unsupported ISA
-   or ABI behavior. Extend the guest profile only where the application and an
-   independent reference justify it.
-3. Profile frequently executed portable operations on the sustained workloads.
-   Evaluate lowering the most expensive supported operations or reducing
-   guest register traffic. Require precise-state checks and report before and
-   after performance for both architectures.
+- AArch64 glibc startup, beginning with the recorded lane-load and loader-policy blockers.
+- RV64 F/D execution and LP64D ABI validation with independent architectural tests.
+- Additional atomic operations with explicit ordering and reservation tests.
+- Configurable guest-input limits with separate file-count and byte budgets.
+- Threading, synchronization and process semantics with explicit ownership and syscall contracts.
+- Broader prebuilt Linux applications, using pinned binaries and staged dependencies to drive compatibility work.
+
+Use the [Debian probes](docs/GLIBC_PROBE.md) to reproduce startup blockers and
+the v0.4 musl matrix as the regression baseline.
 
 ## Longer-term research
 
