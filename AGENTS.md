@@ -11,7 +11,7 @@
 - Keep all project-related writes inside Xenarch. Do not use sudo, install system-wide packages, change shell configuration or system services, alter partitions or networking, or modify existing robotics, ROS, CUDA, Conda, or other projects.
 - Use approved network access only. Keep tools and downloaded reference packages workspace-local, keep generated artifacts ignored, and keep initial additional storage below 3 GiB. Do not download large VM or container images.
 - Use Xenarch for controlled or explicitly trusted guests. Do not substitute unrestricted host execution for guest emulation, add bypass or piracy functionality, or claim general Linux compatibility, production readiness, or secure isolation without evidence.
-- External uploads are prohibited except for approved pushes of Xenarch source and its tracked build, test, and documentation files to the designated private Xenarch GitHub `origin`. Do not delegate to additional agents without approval.
+- The designated public GitHub repository `rowen47/xenarch` is the approved `origin`. Verified development checkpoint pushes of repository source, build scripts, tests and documentation are authorized under the GitHub workflow below. Other external uploads require explicit authorization. This policy applies only to Xenarch. Do not delegate to additional agents without approval.
 
 ## Git development
 
@@ -39,10 +39,10 @@ ci(build): add automated Linux regression checks
 
 ## GitHub development
 
-- Push tested milestone commits to the designated development branch at private Xenarch `origin` with approval. Request execution-environment approval when required. Verify the destination before pushing.
+- Push tested milestone commits to the designated development branch at Xenarch `origin`. Public visibility is expected. Request execution-environment approval when required. Verify the destination before pushing.
 - Batch related verified local checkpoints into fewer pushes. Continue independent local work while hosted checks run, avoid prolonged polling, and check final hosted CI before concluding a major milestone.
 - Use fast-forward pushes only. Never force-push or rewrite published history. Ask before deleting remote branches or release tags. Preserve stable releases and their tags.
-- Keep credentials, personal files, downloaded toolchains, and unnecessary generated binaries out of Git and out of pushes. Never change repository visibility or access permissions.
+- Check tracked-file hygiene and scan for secrets before pushing. Keep credentials, private information, unrelated project files, local datasets, downloaded toolchains and generated build artifacts out of Git and pushes. Preserve the MIT license and upstream attribution. Change repository visibility, access permissions or the repository name only with explicit owner approval.
 - Keep ordinary feature pushes off `main` and `master`. Explicit approval is required to merge a major development branch into the stable branch or create a published GitHub release.
 
 ## Continuous integration
@@ -81,7 +81,7 @@ At the completion of each substantial version milestone:
 
 Never modify existing release tags or rewrite published history.
 
-Keep the repository private unless explicitly instructed otherwise.
+Keep the repository public under the owner-approved open-source policy.
 
 Prioritize implementation over repetitive Git operations, documentation and CI polling.
 

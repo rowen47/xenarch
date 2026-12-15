@@ -473,6 +473,6 @@
   transitive dependency and runtime-loading ELFs on both guests reproduced
   all six SHA-256 hashes.
 - Tracked-file hygiene and attribution were checked. GitHub reported that
-  the configured origin is public, so the private-origin policy blocks
-  pushing the candidate and running its hosted CI. See the
+  the configured origin is public. The policy at acceptance held the push
+  until the owner authorized public development and formal release. See the
   [candidate guide](docs/V0.4.md).
