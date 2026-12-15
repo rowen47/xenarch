@@ -16,10 +16,7 @@ OPTIONS = ("-DSQLITE_THREADSAFE=0", "-DSQLITE_OMIT_LOAD_EXTENSION", "-DSQLITE_TE
 EXPECTED = (0, b"lemon|8\npear|8\n3|19|6.333333333333333\n", b"")
 
 
-def main(executable, rv_qemu, arm_qemu, archives, packages, directory):
-    verify_reference(rv_qemu)
-    verify_reference(arm_qemu, AARCH64_SHA256)
-    directory.mkdir(parents=True, exist_ok=True)
+def sqlite_source(archives, directory):
     archive = archives / (SQLITE + ".zip")
     with archive.open("rb") as bundle:
         if hashlib.file_digest(bundle, "sha3_256").hexdigest() != SQLITE_SHA3_256:
@@ -29,7 +26,14 @@ def main(executable, rv_qemu, arm_qemu, archives, packages, directory):
     with zipfile.ZipFile(archive) as bundle:
         for name in ("sqlite3.c", "sqlite3.h"):
             (sources / name).write_bytes(bundle.read(f"{SQLITE}/{name}"))
+    return sources
 
+
+def main(executable, rv_qemu, arm_qemu, archives, packages, directory):
+    verify_reference(rv_qemu)
+    verify_reference(arm_qemu, AARCH64_SHA256)
+    directory.mkdir(parents=True, exist_ok=True)
+    sources = sqlite_source(archives, directory)
     musl = musl_source(archives, directory)
     tools = ROOT / "build-tools"
     for target, qemu in zip(TARGETS, (rv_qemu, arm_qemu), strict=True):

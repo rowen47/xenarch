@@ -42,6 +42,7 @@ struct LinuxProcess {
     std::uint64_t next_mapping{anonymous_mapping_base};
     std::map<std::uint64_t, std::uint64_t> mappings;
     bool dynamic{};
+    bool private_barrier_registered{};
     std::uint64_t blocked_signals{};
     std::array<std::uint8_t, 32> interrupt_action{};
 };

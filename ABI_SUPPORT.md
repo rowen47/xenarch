@@ -66,6 +66,9 @@ describing the main program. The guest loader performs relocations, TLS and
 symbol resolution. The static entry and syscall paths retain their policy.
 
 Dynamic processes gain `F_GETFD`, `F_SETFD` and `fstat` for staged descriptors.
+They also support the single-threaded private expedited `membarrier` query,
+registration and barrier used by musl's runtime TLS path. An unregistered
+barrier returns `EPERM`.
 Private file mappings copy staged bytes into guest-owned storage. The last
 partial page is zero-filled and later pages are inaccessible until replaced.
 Executable file mappings require a compatible staged ELF64 shared image.
@@ -81,5 +84,19 @@ Run `make dynamic-app` with the pinned local tools and archives from the
 [application setup](docs/STATIC_APP.md). The fixture stages the guest loader
 and the exact dependency names. It checks PIE startup, calls, transitive
 dependencies, global data, constructors, destructors, TLS and the mapping ABI
-against pinned QEMU. It also builds upstream sbase `cat` dynamically for
-both guests.
+against pinned QEMU. The four sbase programs include lexical and numeric
+sort, missing-file diagnostics and standard formatted output.
+
+`make dynamic-app DYNAMIC_APP_ARGS=--full` also builds the seven configured
+BusyBox applets, Lua 5.4.9 and the SQLite 3.53.4 in-memory probe. The builds
+use unmodified upstream sources and the same guest musl. BusyBox uses the
+existing minimal applet configuration with dynamic linkage enabled. Both
+guests match pinned QEMU stdout, stderr and status across all four
+backends for the tested scenarios.
+
+The runtime loader fixture exercises `dlopen`, `dlsym` and `dlclose`,
+including transitive dependencies, writable globals, function pointers,
+dynamic TLS and missing names. Musl 1.2.5 retains the loaded libraries
+after `dlclose`. A second open sees the same data, and destructors run at
+process exit. Independent mapping regressions exercise actual removal and
+replacement of executable pages.

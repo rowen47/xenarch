@@ -33,7 +33,7 @@ SCENARIOS = (
 )
 
 
-def build_busybox(target, source, work, runtime, packages):
+def build_busybox(target, source, work, runtime, packages, dynamic_interpreter=None):
     work.mkdir(parents=True, exist_ok=True)
     tools = ROOT / "build-tools"
     prefix = target.arch + "-linux-gnu"
@@ -51,7 +51,14 @@ def build_busybox(target, source, work, runtime, packages):
                            stdout=log, stderr=subprocess.STDOUT, input=input_bytes)
 
     local = runtime / "local"
-    run(["make", "-C", runtime, "-j4", "install"])
+    install = ["make", "-C", runtime, "-j4"]
+    if dynamic_interpreter is not None:
+        # musl also installs an absolute /lib interpreter link. Keep the
+        # entire install in the guest build directory.
+        stage = work / "install"
+        install.append(f"DESTDIR={stage}")
+        local = stage / local.relative_to("/")
+    run([*install, "install"])
     uapi, digest = UAPI[target.arch]
     verify_archive(packages / uapi, digest)
     headers = work / "uapi"
@@ -69,7 +76,7 @@ def build_busybox(target, source, work, runtime, packages):
     musl = runtime.parent / "musl-1.2.5"
     spec_text = subprocess.check_output(["sh", musl / "tools/musl-gcc.specs.sh",
                                          local / "include", local / "lib",
-                                         f"/lib/ld-musl-{target.arch}.so.1"], text=True)
+                                         dynamic_interpreter or f"/lib/ld-musl-{target.arch}.so.1"], text=True)
     spec_text = spec_text.replace("Scrt1.o", "crt1.o")
     if rv:
         spec_text = spec_text.replace("crtbeginS.o", "crtbegin.o").replace("crtendS.o", "crtend.o")
@@ -87,7 +94,9 @@ def build_busybox(target, source, work, runtime, packages):
     run([*make, "allnoconfig"])
     config = work / ".config"
     original = config.read_text().splitlines()
-    enable = ("STATIC", "BUSYBOX", "SH_IS_NONE", "BASH_IS_NONE", *APPLETS)
+    enable = ("BUSYBOX", "SH_IS_NONE", "BASH_IS_NONE", *APPLETS)
+    if dynamic_interpreter is None:
+        enable = ("STATIC", *enable)
     settings = {f"# CONFIG_{name} is not set": f"CONFIG_{name}=y" for name in enable}
     settings.update({"CONFIG_SH_IS_ASH=y": "# CONFIG_SH_IS_ASH is not set",
                      "CONFIG_BASH_IS_ASH=y": "# CONFIG_BASH_IS_ASH is not set"})

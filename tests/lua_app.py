@@ -14,11 +14,12 @@ SCRIPT_DIR = ROOT / "tests/c_guest"
 FILES = {"fixture.txt": b"staged input\nsecond line\n", "module.lua": b'return "staged module"\n'}
 
 
-def verify(executable, qemu, target, lua, process_probe):
+def verify(executable, qemu, target, lua, process_probe, *, sysroot=None, staged_loader=(),
+           reference_only=False):
     work = lua.parent
     scripts = ("lua-runtime.lua", "lua-numeric.lua")
     files = {**FILES, **{name: (SCRIPT_DIR / name).read_bytes() for name in scripts}}
-    staging = []
+    staging = list(staged_loader)
     for name, contents in files.items():
         path = work / name
         path.write_bytes(contents)
@@ -32,14 +33,18 @@ def verify(executable, qemu, target, lua, process_probe):
         (lua, ("-E", "lua-numeric.lua"), (0, b"numeric 18.75 3.00 1.50 62\n", b"")),
         (process_probe, (), (0, b"", b"")),
     )
+    reference_args = ["-L", sysroot] if sysroot is not None else []
     for program, args, expected in cases:
-        reference = outcome([qemu, "-cpu", target.cpu, program, *args], work)
+        reference = outcome([qemu, "-cpu", target.cpu, *reference_args, program, *args], work)
         assert reference == expected, (target.arch, args, reference, expected)
-        for backend in BACKENDS:
+        for backend in () if reference_only else BACKENDS:
             command = [executable, "--backend", backend, "--max-instructions", "30000000", "--linux"]
             actual = outcome([*command, *staging, program, *args], work)
             assert actual == expected, (target.arch, backend, args, actual, expected)
 
+    if reference_only:
+        print(f"{target.arch}: upstream {LUA_RELEASE} matched pinned QEMU", flush=True)
+        return
     # Run denial cases only through Xenarch. QEMU has the real Linux filesystem.
     denied = ('assert(not io.open("unstaged.lua", "r")); '
               'assert(not io.open("fixture.txt", "w")); print("access denied")')

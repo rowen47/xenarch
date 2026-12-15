@@ -6,9 +6,13 @@ from pathlib import Path
 import shutil
 import struct
 import subprocess
+import tarfile
 
+from busybox_app import BUSYBOX_SHA256, SCENARIOS as BUSYBOX_CASES, build_busybox
+from lua_app import LUA_RELEASE, LUA_SHA256, SCRIPT_DIR, verify as verify_lua
 from qemu_gdb import AARCH64_SHA256, verify_reference
-from runtime_app import BACKENDS, TARGETS, extract_runtime, upstream
+from runtime_app import BACKENDS, TARGETS, extract_runtime, inputs, scenarios, upstream, verify_archive
+from sqlite_app import EXPECTED as SQLITE_EXPECTED, OPTIONS as SQLITE_OPTIONS, sqlite_source
 from static_app import ROOT, extract_source, musl_source
 
 
@@ -35,17 +39,18 @@ def run_build(target, musl, packages, work):
 
     build(musl / "configure", f"--target={target.arch}-linux-musl",
           f"--prefix={work / 'local'}", f"CC={gcc} {cross_bin}",
+          f"AR={tools / 'bin' / (prefix + '-ar')}", f"RANLIB={tools / 'bin' / (prefix + '-ranlib')}",
           "CFLAGS=" + " ".join(flags), f"LIBCC={libgcc}")
     build("make", "-j4", "lib/libc.so", "obj/crt/Scrt1.o", "obj/crt/crti.o", "obj/crt/crtn.o")
     suffix = "-sf" if target.arch == "riscv64" else ""
     interpreter = f"/lib/ld-musl-{target.arch}{suffix}.so.1"
     shutil.copyfile(work / "lib/libc.so", sysroot / interpreter.lstrip("/"))
 
-    def compile_objects(name, sources):
+    def compile_objects(name, sources, extra_flags=()):
         objects = []
         for index, source in enumerate(sources):
             obj = work / f"{name}-{index}.o"
-            build(gcc, cross_bin, *flags, "-fPIC", "-fno-stack-protector", "-nostdinc",
+            build(gcc, cross_bin, *flags, *extra_flags, "-fPIC", "-fno-stack-protector", "-nostdinc",
                   "-isystem", musl / "arch" / target.arch, "-isystem", musl / "arch/generic",
                   "-isystem", "obj/include", "-isystem", musl / "include",
                   "-D_DEFAULT_SOURCE", "-c", "-o", obj, source)
@@ -60,11 +65,11 @@ def run_build(target, musl, packages, work):
         build(ld, "-shared", "-z", "max-page-size=4096", "-soname", output, "-o", libdir / output,
               *compile_objects(name, [fixtures / f"{name}.c"]), *deps, *libc, libgcc)
 
-    def link(name, sources, deps=()):
+    def link(name, sources, deps=(), *, extra_flags=()):
         fixture = work / f"{name}.elf"
         build(ld, "-pie", "-z", "max-page-size=4096", "--dynamic-linker", interpreter, "-rpath-link", libdir,
               "-o", fixture, "obj/crt/Scrt1.o", "obj/crt/crti.o",
-              *compile_objects(name, sources), *deps, *libc, libgcc, "obj/crt/crtn.o")
+              *compile_objects(name, sources, extra_flags), *deps, *libc, libgcc, "obj/crt/crtn.o")
         return fixture
 
     return sysroot, interpreter, link
@@ -113,6 +118,22 @@ def verify_rejections(executable, work, sysroot, interpreter):
         fixture.write_bytes(malformed)
         reject(fixture, diagnostic, loader)
 
+    # Pin the current compatibility boundary without running an unknown loader.
+    riscv = struct.unpack_from("<H", image, 18)[0] == 243
+    glibc_name = b"/lib/ld-linux-riscv64-lp64d.so.1\0" if riscv else b"/lib/ld-linux-aarch64.so.1\0"
+    glibc = bytearray(image)
+    struct.pack_into("<Q", glibc, interp + 8, len(glibc))
+    struct.pack_into("<QQ", glibc, interp + 32, len(glibc_name), len(glibc_name))
+    fixture = work / "glibc-interpreter-policy.elf"
+    fixture.write_bytes(glibc + glibc_name)
+    reject(fixture, b"unsupported guest interpreter", loader)
+    if riscv:
+        hard_float = bytearray(image)
+        struct.pack_into("<I", hard_float, 48, struct.unpack_from("<I", image, 48)[0] | 4)
+        fixture = work / "rv64-hard-float-policy.elf"
+        fixture.write_bytes(hard_float)
+        reject(fixture, b"unsupported ELF type, architecture or ABI flags", loader)
+
     chain = sysroot / "lib/libchain.so"
     source = sysroot / "lib/libleaf.so"
     invalid = work / "invalid-leaf.so"
@@ -127,6 +148,38 @@ def verify_rejections(executable, work, sysroot, interpreter):
             raise RuntimeError((leaf, actual))
 
 
+def verify_cases(args, target, qemu, sysroot, interpreter, fixture, cases, staging=()):
+    work = fixture.parent
+    elf = fixture.read_bytes()
+    table = struct.unpack_from("<Q", elf, 32)[0]
+    entry_size, count = struct.unpack_from("<HH", elf, 54)
+    for index in range(count):
+        kind, _, offset, _, _, length = struct.unpack_from("<IIQQQQ", elf, table + index * entry_size)
+        if kind == 3:  # PT_INTERP
+            assert elf[offset:offset + length] == interpreter.encode() + b"\0", fixture
+            break
+    else:
+        raise RuntimeError(f"{fixture.name} has no guest interpreter")
+    loader = ["--file", interpreter, sysroot / interpreter.lstrip("/")]
+    for argv, expected in cases:
+        # Match argv[0] so original application diagnostics compare byte for byte.
+        ref = outcome([qemu, "-cpu", target.cpu, "-L", sysroot, "-0", fixture.name, fixture, *argv], work)
+        if isinstance(expected, int):
+            assert ref[0] == expected, (target.arch, fixture.name, argv, ref)
+        else:
+            assert ref == expected, (target.arch, fixture.name, argv, ref)
+        if args.reference_only:
+            continue
+        for backend in BACKENDS:
+            command = [args.executable.resolve(), "--backend", backend, "--linux",
+                       "--max-instructions", "50000000", *loader, *staging, fixture, *argv]
+            actual = outcome(command, work)
+            if actual != ref:
+                raise RuntimeError((target.arch, fixture.name, argv, backend, actual, ref))
+    oracle = "pinned QEMU" if args.reference_only else "all four backends matched pinned QEMU"
+    print(f"{target.arch} {fixture.name}: {len(cases)} cases, {oracle}", flush=True)
+
+
 def main(args):
     rv, arm = args.rv_qemu.resolve(), args.arm_qemu.resolve()
     verify_reference(rv)
@@ -134,6 +187,22 @@ def main(args):
     directory = args.directory.resolve()
     directory.mkdir(parents=True, exist_ok=True)
     musl = musl_source(args.archives, directory) if not args.reuse else None
+    if args.sbase:
+        sbase = directory / "sbase-0.1" if args.reuse else extract_source(
+            args.archives, directory, "sbase-0.1",
+            "86f6bb67bcc7df3ba7a3f11da72eaeb2cf58c23e9a35a7dbcd316395d934c634")
+    if args.full:
+        busybox = directory / "busybox-1.36.1"
+        if not args.reuse:
+            archive = args.packages / "busybox-1.36.1.tar.bz2"
+            verify_archive(archive, BUSYBOX_SHA256)
+            with tarfile.open(archive) as package:
+                package.extractall(directory, filter="data")
+            sqlite = sqlite_source(args.archives, directory)
+            lua_dir = extract_source(args.archives, directory, LUA_RELEASE, LUA_SHA256) / "src"
+            lua_files = sorted(path for path in lua_dir.glob("*.c") if path.name != "luac.c")
+        else:
+            sqlite, lua_files = directory, []
     for target, qemu in zip(TARGETS, (rv, arm), strict=True):
         work = directory / target.arch
         if args.reuse:
@@ -141,7 +210,7 @@ def main(args):
             arch = "riscv64-sf" if target.arch == "riscv64" else target.arch
             interpreter = f"/lib/ld-musl-{arch}.so.1"
 
-            def link(name, _sources, _deps=()):
+            def link(name, _sources, _deps=(), *, extra_flags=()):
                 return work / f"{name}.elf"
         else:
             sysroot, interpreter, link = run_build(target, musl, args.packages.resolve(), work)
@@ -153,31 +222,34 @@ def main(args):
              b"leaf init\nchain init\nmain: 8 17 42\nchain fini\n",
              ["/lib/libchain.so", "/lib/libleaf.so"]),
             (link("mapping", [fixtures / "mapping.c"]), [], b"dynamic mapping: ok\n", ["mapping.bin"]),
+            (link("runtime-loading", [fixtures / "runtime-loading.c"]), [],
+             b"before dlopen\nleaf init\nchain init\nafter dlclose\nruntime loading: ok\nchain fini\n",
+             ["/lib/libchain.so", "/lib/libleaf.so"]),
         ]
-        if args.sbase:
-            sbase = directory / "sbase-0.1" if args.reuse else extract_source(args.archives, directory, "sbase-0.1",
-                                   "86f6bb67bcc7df3ba7a3f11da72eaeb2cf58c23e9a35a7dbcd316395d934c634")
-            name, sources = next((name, sources) for name, sources in upstream(sbase) if name == "cat")
-            (work / "input.txt").write_bytes(b"upstream dynamic cat\n")
-            cases.append((link(name, sources), ["input.txt"], b"upstream dynamic cat\n", ["input.txt"]))
         for fixture, argv, expected, libraries in cases:
-            ref = outcome([qemu, "-cpu", target.cpu, "-L", sysroot, fixture, *argv], work)
-            if ref != (0, expected, b""):
-                raise RuntimeError((target.arch, fixture.name, "QEMU", ref))
-            if args.reference_only:
-                print(f"{target.arch} {fixture.name}: pinned QEMU matched", flush=True)
-                continue
             staged = []
-            for guest in [interpreter, *libraries]:
+            for guest in libraries:
                 host = sysroot / guest.lstrip("/") if guest.startswith("/") else work / guest
                 staged.extend(("--file", guest, host))
-            for backend in BACKENDS:
-                command = [args.executable.resolve(), "--backend", backend, "--linux",
-                           "--max-instructions", "10000000", *staged, fixture, *argv]
-                actual = outcome(command, work)
-                if actual != ref:
-                    raise RuntimeError((target.arch, fixture.name, backend, actual, command))
-            print(f"{target.arch} {fixture.name}: all four backends matched pinned QEMU", flush=True)
+            verify_cases(args, target, qemu, sysroot, interpreter, fixture, [(argv, (0, expected, b""))], staged)
+        if args.sbase:
+            staging = inputs(work)
+            for name, files in upstream(sbase):
+                verify_cases(args, target, qemu, sysroot, interpreter, link(name, files),
+                             scenarios()[name], staging)
+        if args.full:
+            image = link("sqlite-memory", [sqlite / "sqlite3.c", SCRIPT_DIR / "sqlite-memory.c"],
+                         extra_flags=(f"-I{sqlite}", *SQLITE_OPTIONS))
+            verify_cases(args, target, qemu, sysroot, interpreter, image, [((), SQLITE_EXPECTED)])
+            lua = link("lua", lua_files)
+            process_probe = link("lua-process", [SCRIPT_DIR / "lua-process.c"])
+            verify_lua(args.executable.resolve(), qemu, target, lua, process_probe, sysroot=sysroot,
+                       staged_loader=("--file", interpreter, sysroot / interpreter.lstrip("/")),
+                       reference_only=args.reference_only)
+            box_dir = directory / f"busybox-{target.arch}"
+            app = box_dir / "busybox" if args.reuse else build_busybox(
+                target, busybox, box_dir, work, args.packages.resolve(), dynamic_interpreter=interpreter)
+            verify_cases(args, target, qemu, sysroot, interpreter, app, BUSYBOX_CASES, inputs(box_dir))
         if not args.reference_only:
             verify_rejections(args.executable.resolve(), work, sysroot, interpreter)
 
@@ -188,5 +260,6 @@ if __name__ == "__main__":
         parser.add_argument(name, type=Path)
     parser.add_argument("--reference-only", action="store_true")
     parser.add_argument("--sbase", action="store_true")
+    parser.add_argument("--full", action="store_true", help="include Lua, SQLite and BusyBox")
     parser.add_argument("--reuse", action="store_true", help="verify existing build fixtures")
     main(parser.parse_args())

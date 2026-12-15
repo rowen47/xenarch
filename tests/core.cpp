@@ -808,7 +808,7 @@ void dynamic_code_replacement() {
 
 void native_mapping_change() {
     for (const auto& [syscall, growth] : {std::pair{214U, false}, {214U, true}, {215U, false},
-                                          {216U, false}, {222U, false}, {0U, false}}) {
+                                          {216U, false}, {222U, false}, {226U, false}, {0U, false}}) {
         const auto data = syscall == 215 || syscall == 216 ? anonymous_mapping_base : base + 0x8000;
         // Prime the translated LD twice and revisit it after a mapping syscall.
         auto machine = program({
@@ -817,6 +817,7 @@ void native_mapping_change() {
             jump(0, static_cast<unsigned>(-20)),
         });
         auto& process = machine.process.emplace();
+        process.dynamic = syscall == 226;
         process.heap_base = data;
         process.program_break = data + (growth ? 4096 : 8192);
         if (syscall == 215 || syscall == 216) {
@@ -860,6 +861,9 @@ void native_mapping_change() {
         }
         fault_is(result, Cause::load_access, data);
         check(result.retired == 8 && machine.cpu.pc == base);
+        if (syscall == 226) {
+            check(machine.cpu.reg(10) == 0 && machine.memory.allows(data + 4096, 4096, Access::write));
+        }
         if (syscall == 216) check(machine.cpu.reg(10) == data + 8192);
 #if defined(__linux__) && defined(__x86_64__)
         if (backend == Backend::native || backend == Backend::adaptive) {
@@ -867,6 +871,23 @@ void native_mapping_change() {
         }
 #endif
     }
+}
+
+void dynamic_barriers() {
+    auto machine = program({0x73});
+    machine.process.emplace().dynamic = true;
+    const auto call = [&](std::uint64_t command, std::uint64_t flags = 0) {
+        machine.cpu.pc = base;
+        machine.cpu.set_reg(17, 283);
+        machine.cpu.set_reg(10, command);
+        machine.cpu.set_reg(11, flags);
+        const auto result = run_selected(machine, {.instruction_limit = 1});
+        check(!result.fault && result.retired == 1 && machine.cpu.pc == base + 4);
+        return machine.cpu.reg(10);
+    };
+    check(call(0) == 24 && call(8) == 0ULL - EPERM);
+    check(call(16, 1) == 0ULL - EINVAL && call(2) == 0ULL - EINVAL);
+    check(call(16) == 0 && call(8) == 0);
 }
 
 void adaptive_tiering() {
@@ -1114,6 +1135,7 @@ int main(int argc, char** argv) {
     reservation_boundaries();
     mapped_region_edits();
     dynamic_code_replacement();
+    dynamic_barriers();
     compressed_instructions();
     shared_cache_profiles();
     aarch64_memory_boundaries();

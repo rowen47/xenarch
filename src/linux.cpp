@@ -340,6 +340,18 @@ std::optional<std::uint64_t> process_call(Machine& machine, const LinuxRegisters
             forget_changed_mappings(process, a0, size);
             return 0;
         }
+        case 283: { // membarrier, restricted to the single guest thread.
+            constexpr std::uint64_t expedited = 8, register_expedited = 16;
+            if (a1 != 0) return error(EINVAL);
+            if (a0 == 0) return expedited | register_expedited;
+            if (a0 == register_expedited) {
+                process.private_barrier_registered = true;
+                return 0;
+            }
+            if (a0 != expedited) return error(EINVAL);
+            // Execution is synchronous, with no peer guest thread to fence.
+            return process.private_barrier_registered ? 0 : error(EPERM);
+        }
         default: break;
         }
     }

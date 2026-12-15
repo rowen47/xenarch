@@ -420,3 +420,25 @@
   architectural signatures, both reservation sequences, 52 RV64 block-exit
   runs, 86 AArch64 cases and 76 RV64 native instruction fixtures passed
   against the pinned references. Reproduce with `make dynamic-app`.
+
+## v0.4 dynamic applications and runtime loading
+
+- Verified the recovered foundation at `3c1674a` and pushed it to
+  `feature/v0.4-dynamic-linking`. Hosted Linux verification passed.
+- `make dynamic-app DYNAMIC_APP_ARGS=--full` verifies four upstream sbase
+  utilities, seven BusyBox applets covering nine cases, Lua 5.4.9 and SQLite
+  3.53.4 as dynamic applications on RV64 and AArch64. All four engine
+  backends match pinned QEMU. The original static application paths remain
+  covered.
+- The runtime loading fixture verifies `dlopen`, `dlsym`, `dlclose`, dynamic
+  TLS, transitive dependencies, missing names and retained DSO state.
+  The first blocker was syscall 283, now modeled for one guest thread.
+  A cache regression checks that a data window becomes inaccessible after
+  an in-run protection edit.
+- Recorded static and dynamic startup measurements for `cat`, including
+  the guest interpreter-to-application handoff.
+- Next, provision a pinned guest glibc pair and build a minimal startup probe
+  before changing the loader. The current interpreter allowlist rejects
+  glibc names, and RV64 hard-float ELF flags are outside the accepted ABI.
+  The policy mutations in `make dynamic-app` reproduce both rejections.
+  The local packages lack guest glibc and Python runtimes.
