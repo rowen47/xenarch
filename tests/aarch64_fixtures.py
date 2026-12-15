@@ -252,6 +252,11 @@ def floating_constants():
         (0x6f05e4a4, 0xff00ff0000ff00ff, 0xff00ff0000ff00ff),
         (0x5f405484, 0xff00ff0000ff00ff, 0),                 # SHL D4,D4,#0
         (0x5f7f5484, 0x8000000000000000, 0),                 # SHL D4,D4,#63
+        (0x4f0445e4, 0x008f0000008f0000, 0x008f0000008f0000), # MOVI V4.4S,#0x8f,LSL #16
+        (0x0f046404, 0x8000000080000000, 0),                 # MOVI V4.2S,#0x80,LSL #24 clears high lanes
+        (0x4f0524a4, 0x0000a5000000a500, 0x0000a5000000a500), # MOVI V4.4S,#0xa5,LSL #8
+        (0x0f0707e4, 0x000000ff000000ff, 0),                 # MOVI V4.2S,#0xff
+        (0x4f000404, 0, 0),                                 # MOVI V4.4S,#0
     )
     words = setup()
     for i, (word, _, _) in enumerate(instructions):

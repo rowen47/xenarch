@@ -442,3 +442,19 @@
   glibc names, and RV64 hard-float ELF flags are outside the accepted ABI.
   The policy mutations in `make dynamic-app` reproduce both rejections.
   The local packages lack guest glibc and Python runtimes.
+
+## v0.4 Debian prebuilt compatibility probe
+
+- Pinned Debian glibc 2.41 and coreutils 9.7 for RV64 and AArch64. The
+  unmodified `true`, `echo` and `cat` pass in the pinned QEMU references.
+  Production Xenarch rejects the LP64D ELF flags or AArch64 glibc
+  interpreter path. Full glibc staging also exceeds the staged input cap.
+- The RV64 reference loader trace reaches compressed and uncompressed FSD
+  and atomic memory operations flagged by the current decoder. A scratch
+  AArch64 build reached 32-bit shifted MOVI after two diagnostic ELF policy
+  changes. The new verified MOVI form exposes the next unsupported
+  instruction, an LD1 lane load at loader offset `0x15c28`.
+- Use `make glibc-probe` and the [blocker report](docs/GLIBC_PROBE.md).
+  The staged musl profile remains the v0.4 release scope. Keep the glibc
+  loader policy and the RV64 floating-point and atomic work in separate
+  verified milestones.

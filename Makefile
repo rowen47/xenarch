@@ -5,7 +5,7 @@ CPPFLAGS += -Iinclude
 CXXFLAGS ?= -O2 -g
 BASE_CXXFLAGS := -std=c++20 -Wall -Wextra -Wpedantic -Wconversion -Wsign-conversion -Wshadow
 CORE := $(patsubst src/%.cpp,$(BUILD)/src/%.o,$(filter-out src/main.cpp,$(wildcard src/*.cpp)))
-OBJECTS := $(CORE) $(BUILD)/src/main.o $(BUILD)/tests/core.o $(BUILD)/tests/lockstep_probe.o
+OBJECTS := $(CORE) $(BUILD)/src/main.o $(BUILD)/tests/core.o $(BUILD)/tests/lockstep_probe.o $(BUILD)/tests/prebuilt_decode.o
 
 .PHONY: all lib test sanitize
 all: $(BUILD)/xenarch
@@ -115,3 +115,12 @@ sqlite-app: $(BUILD)/xenarch
 .PHONY: dynamic-app
 dynamic-app: $(BUILD)/xenarch
 	$(PYTHON) tests/dynamic_app.py $(BUILD)/xenarch $(QEMU_REFERENCE) $(QEMU_AARCH64) $(APP_ARCHIVES) $(RUNTIME_PACKAGES) $(BUILD)/dynamic-app --sbase $(DYNAMIC_APP_ARGS)
+
+GLIBC_PACKAGES ?= build-tools/glibc-debian
+
+.PHONY: glibc-probe
+glibc-probe: $(BUILD)/xenarch $(BUILD)/prebuilt-decode
+	$(PYTHON) tests/prebuilt_glibc.py $(BUILD)/xenarch $(QEMU_REFERENCE) $(QEMU_AARCH64) $(GLIBC_PACKAGES) $(BUILD)/glibc-probe --rv-decoder $(BUILD)/prebuilt-decode
+
+$(BUILD)/prebuilt-decode: $(BUILD)/tests/prebuilt_decode.o $(BUILD)/libxenarch.a
+	$(CXX) $(LDFLAGS) $^ $(LDLIBS) -o $@

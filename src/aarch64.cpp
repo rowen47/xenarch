@@ -300,6 +300,11 @@ std::optional<ir::Operation> decode(std::uint32_t word) {
                              (std::uint64_t{immediate & 15} << (fraction_bits - 4));
         return VectorConstant{vd, static_cast<std::uint8_t>(wide ? 8 : 4), literal};
     }
+    if ((word & 0xbff89c00U) == 0x0f000400U) { // MOVI Vd.2S/4S, #imm8, LSL #shift
+        const auto immediate = (field(word, 16, 3) << 5) | field(word, 5, 5);
+        const auto lane = std::uint64_t{immediate} << (8 * field(word, 13, 2));
+        return VectorConstant{vd, static_cast<std::uint8_t>(field(word, 30) ? 16 : 8), lane | (lane << 32)};
+    }
     if ((word & 0xbff8fc00U) == 0x2f00e400U) {
         const auto immediate = (field(word, 16, 3) << 5) | field(word, 5, 5);
         std::uint64_t literal{};
