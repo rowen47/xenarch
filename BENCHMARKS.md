@@ -455,3 +455,42 @@ The local `build/v03-successor-full.json` contains raw timings and counters.
 build directory. The benchmark command used
 `--checkpoint build/xenarch-735fa8a --previous-checkpoint build/xenarch-23893ac
 --backends blocks native --threshold 64 --samples 7`.
+
+## v0.4 dynamic musl startup
+
+Upstream sbase `cat` read the same 2,304-byte file in all runs. Nine rotated
+wall-clock samples followed one warm-up per mode on CPU 8. The comparable
+v0.3 baseline executable is the verified `735fa8a` build carried into the
+v0.3 release. Figures are medians in milliseconds.
+
+| Guest and backend | v0.3 static | v0.4 static | v0.4 dynamic | v0.4 stop at ELF entry |
+| --- | ---: | ---: | ---: | ---: |
+| RV64 interpreter | 2.15 | 2.05 | 4.70 | 4.50 |
+| RV64 blocks | 2.22 | 2.21 | 3.84 | 3.71 |
+| RV64 eager native | 3.04 | 3.09 | 8.75 | 7.36 |
+| RV64 adaptive | 2.24 | 2.23 | 4.65 | 4.50 |
+| RV64 pinned QEMU | 3.36 | 3.36 | 6.23 | — |
+| AArch64 interpreter | 2.11 | 2.03 | 3.95 | 3.92 |
+| AArch64 blocks | 2.13 | 2.17 | 3.55 | 3.28 |
+| AArch64 eager native | 2.91 | 2.95 | 8.06 | 6.99 |
+| AArch64 adaptive | 2.18 | 2.20 | 4.40 | 4.22 |
+| AArch64 pinned QEMU | 3.88 | 3.88 | 6.99 | — |
+
+An untimed guest trace located the first main executable instruction.
+The loader retired 40,063 of 43,553 instructions on RV64 and 25,860 of
+28,687 on AArch64 before that boundary. The last column times a separate
+run with the instruction budget set to stop at that entry. It includes
+host launch, reading staged inputs and loader execution. It excludes
+application execution and post-entry CRT startup. QEMU results are
+end-to-end and use a different Linux-user implementation.
+
+```sh
+PYTHONPATH=tests taskset -c 8 python3 tools/benchmark_dynamic.py \
+  build/xenarch build/xenarch-735fa8a \
+  build-tools/qemu/usr/bin/qemu-riscv64 build-tools/qemu-arm/usr/bin/qemu-aarch64 \
+  build build/v04-dynamic-cat.json
+```
+
+Build inputs with `make runtime-app dynamic-app`. The JSON contains the
+individual samples and the guest instruction counts for this short startup
+workload.

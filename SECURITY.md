@@ -1,6 +1,6 @@
 # Threat model
 
-The supported operating model is a trusted local developer running controlled or explicitly trusted guests. Guest addresses, binary metadata, instruction encodings and syscall arguments can be invalid. The engine keeps guest memory in owned host buffers and checks ranges and permissions before every access. The initial image cannot map writable executable bytes, and process mappings are data-only.
+The supported operating model is a trusted local developer running controlled or explicitly trusted guests. Guest addresses, binary metadata, instruction encodings and syscall arguments can be invalid. The engine keeps guest memory in owned host buffers and checks ranges and permissions before every access. Writable executable mappings are forbidden. The dynamic profile can create executable mappings from compatible staged ELF files. Changes to executable mappings invalidate decoded and generated code before further execution.
 
 The process syscall allowlist resolves filenames against immutable bytes staged by the caller before execution. A guest name never becomes a host path. The CLI reads only the explicitly named ELF and host input files. Guest descriptors are virtual, output is captured, and no host environment variables are inherited. The auxiliary vector's deterministic startup bytes are public and provide no entropy for application defenses.
 

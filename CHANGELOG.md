@@ -1,5 +1,18 @@
 # Changelog
 
+## v0.4.0-experimental release candidate
+
+- Run stock staged musl dynamic loaders for RV64 soft-float and AArch64
+  ET_EXEC and PIE programs, with guest relocation, symbols and TLS.
+- Add private staged file mappings, bounded mapping replacement and partial
+  removal, RELRO protection, and cache invalidation after executable edits.
+- Verify runtime library loading and the static and dynamic sbase, BusyBox,
+  Lua and SQLite scenarios on both guests across all four backends.
+- Cover AArch64 shifted vector MOVI. Record Debian glibc and RV64 LP64D
+  blockers and add a regression for an interpreter header placed after PT_LOAD.
+
+[Release guide](docs/V0.4.md) · [Debian probe](docs/GLIBC_PROBE.md)
+
 ## v0.3.0-experimental release candidate
 
 - Added adaptive execution with a configurable hot-block threshold,

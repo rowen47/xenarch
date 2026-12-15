@@ -404,3 +404,75 @@
   build directories. Reviewed the project license and upstream attribution.
 - Await owner approval for integration, tagging and publication. The
   [candidate guide](docs/V0.3.md) records current support and reproduction.
+
+## v0.4 staged dynamic linking
+
+- Both guests run their pinned upstream musl 1.2.5 interpreter from the
+  staged namespace. PIE, transitive dependencies, library TLS and
+  constructor/destructor order, private file mapping and upstream sbase
+  `cat` matched pinned QEMU stdout, stderr and status on all four backends.
+- Added range edits, bounded file mappings and RELRO protection. Executable
+  edits clear decoded and native caches. Data-only edits use versioned
+  native dependency checks. Tested malformed ELF, missing and incompatible
+  dependencies, mapping splits and replacement at a previously cached PC.
+- Optimized and ASan/UBSan core and dynamic fixtures passed. Local leak
+  detection was disabled. The static release applications, 95 selected
+  architectural signatures, both reservation sequences, 52 RV64 block-exit
+  runs, 86 AArch64 cases and 76 RV64 native instruction fixtures passed
+  against the pinned references. Reproduce with `make dynamic-app`.
+
+## v0.4 dynamic applications and runtime loading
+
+- Verified the recovered foundation at `3c1674a` and pushed it to
+  `feature/v0.4-dynamic-linking`. Hosted Linux verification passed.
+- `make dynamic-app DYNAMIC_APP_ARGS=--full` verifies four upstream sbase
+  utilities, seven BusyBox applets covering nine cases, Lua 5.4.9 and SQLite
+  3.53.4 as dynamic applications on RV64 and AArch64. All four engine
+  backends match pinned QEMU. The original static application paths remain
+  covered.
+- The runtime loading fixture verifies `dlopen`, `dlsym`, `dlclose`, dynamic
+  TLS, transitive dependencies, missing names and retained DSO state.
+  The first blocker was syscall 283, now modeled for one guest thread.
+  A cache regression checks that a data window becomes inaccessible after
+  an in-run protection edit.
+- Recorded static and dynamic startup measurements for `cat`, including
+  the guest interpreter-to-application handoff.
+- Next, provision a pinned guest glibc pair and build a minimal startup probe
+  before changing the loader. The current interpreter allowlist rejects
+  glibc names, and RV64 hard-float ELF flags are outside the accepted ABI.
+  The policy mutations in `make dynamic-app` reproduce both rejections.
+  The local packages lack guest glibc and Python runtimes.
+
+## v0.4 Debian prebuilt compatibility probe
+
+- Pinned Debian glibc 2.41 and coreutils 9.7 for RV64 and AArch64. The
+  unmodified `true`, `echo` and `cat` pass in the pinned QEMU references.
+  Production Xenarch rejects the LP64D ELF flags or AArch64 glibc
+  interpreter path. Full glibc staging also exceeds the staged input cap.
+- The RV64 reference loader trace reaches compressed and uncompressed FSD
+  and atomic memory operations flagged by the current decoder. A scratch
+  AArch64 build reached 32-bit shifted MOVI after two diagnostic ELF policy
+  changes. The new verified MOVI form exposes the next unsupported
+  instruction, an LD1 lane load at loader offset `0x15c28`.
+- Use `make glibc-probe` and the [blocker report](docs/GLIBC_PROBE.md).
+  The staged musl profile remains the v0.4 release scope. Keep the glibc
+  loader policy and the RV64 floating-point and atomic work in separate
+  verified milestones.
+
+## v0.4.0-experimental release candidate
+
+- Reject a `PT_INTERP` entry placed after a loadable segment. The
+  dynamic harness exercises the malformed order on RV64 and AArch64.
+  Reviewed mapping edits, W^X, generation tracking, staged descriptor
+  handling, loader auxv and single-threaded runtime TLS.
+- Optimized and ASan/UBSan core tests passed, as did the full optimized
+  dynamic matrix, the affected sanitized dynamic fixtures and the compiled
+  C workload comparisons. Local leak detection was disabled. Reused the
+  previously verified static application and architecture lockstep results
+  for unchanged paths. Both release demos passed. Rebuilding the startup,
+  transitive dependency and runtime-loading ELFs on both guests reproduced
+  all six SHA-256 hashes.
+- Tracked-file hygiene and attribution were checked. GitHub reported that
+  the configured origin is public. The policy at acceptance held the push
+  until the owner authorized public development and formal release. See the
+  [candidate guide](docs/V0.4.md).
