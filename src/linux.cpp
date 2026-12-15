@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <cerrno>
+#include <elf.h>
 #include <limits>
 #include <utility>
 
@@ -157,7 +158,8 @@ std::uint64_t open_input(const Machine& machine, LinuxProcess& process, std::uin
             if (file == process.files.end()) return error(ENOENT);
             const auto slot = std::ranges::find_if(process.descriptors, [](const auto& fd) { return !fd; });
             if (slot == process.descriptors.end()) return error(EMFILE);
-            *slot = LinuxProcess::Descriptor{static_cast<std::size_t>(file - process.files.begin())};
+            *slot = LinuxProcess::Descriptor{static_cast<std::size_t>(file - process.files.begin()),
+                                             0, (flags & close_on_exec) != 0};
             return 3U + static_cast<std::size_t>(slot - process.descriptors.begin());
         }
         name.push_back(static_cast<char>(byte));
@@ -210,12 +212,149 @@ std::uint64_t close_input(LinuxProcess& process, std::uint64_t fd) {
     return 0;
 }
 
+std::uint64_t stat_input(Memory& memory, const LinuxProcess& process, std::uint64_t fd, std::uint64_t address) {
+    if (fd < 3 || !is_open(process, fd)) return error(EBADF);
+    const auto index = process.descriptors[fd - 3]->file;
+    const auto size = process.files[index].bytes.size();
+    // RV64 and AArch64 use the same 128-byte little-endian kernel stat layout.
+    std::array<std::uint8_t, 128> bytes{};
+    const auto put = [&](unsigned offset, unsigned length, std::uint64_t value) {
+        for (unsigned i = 0; i < length; ++i) bytes[offset + i] = static_cast<std::uint8_t>(value >> (8 * i));
+    };
+    put(0, 8, 1); // Synthetic device and stable per-file inode.
+    put(8, 8, index + 1);
+    put(16, 4, 0100444);
+    put(20, 4, 1);
+    put(24, 4, 1000);
+    put(28, 4, 1000);
+    put(48, 8, size);
+    put(56, 4, guest_page_size);
+    put(64, 8, (size + 511) / 512);
+    return memory.write(address, bytes) ? 0 : error(EFAULT);
+}
+
+bool shared_elf(std::span<const std::uint8_t> bytes, GuestProfile profile) {
+    if (bytes.size() < 64 || bytes[0] != ELFMAG0 || bytes[1] != ELFMAG1 ||
+        bytes[2] != ELFMAG2 || bytes[3] != ELFMAG3 || bytes[EI_CLASS] != ELFCLASS64 ||
+        bytes[EI_DATA] != ELFDATA2LSB || bytes[EI_VERSION] != EV_CURRENT ||
+        little_endian(bytes.subspan(16, 2)) != ET_DYN) return false;
+    const auto machine = little_endian(bytes.subspan(18, 2));
+    const auto flags = little_endian(bytes.subspan(48, 4));
+    if (profile == GuestProfile::aarch64) return machine == EM_AARCH64 && flags == 0;
+    return machine == EM_RISCV &&
+           (flags & ~(profile == GuestProfile::rv64imc ? std::uint64_t{EF_RISCV_RVC} : 0)) == 0;
+}
+
+bool in_mapping_arena(std::uint64_t base, std::uint64_t size) {
+    return base >= anonymous_mapping_base && base <= mapping_limit && size <= mapping_limit - base;
+}
+
+void forget_changed_mappings(LinuxProcess& process, std::uint64_t base, std::uint64_t size) {
+    std::erase_if(process.mappings, [&](const auto& entry) {
+        return entry.first < base + size && base < entry.first + entry.second;
+    });
+}
+
+std::uint64_t map_dynamic(Machine& machine, const LinuxRegisters& abi, std::uint64_t base,
+                         std::uint64_t length, std::uint64_t prot) {
+    constexpr unsigned exec = static_cast<unsigned>(Access::execute);
+    constexpr unsigned private_map = 0x02, fixed = 0x10, anonymous = 0x20;
+    auto& process = *machine.process;
+    const auto flags = machine.cpu.reg(abi.arg3);
+    const auto fd = machine.cpu.reg(abi.arg4);
+    const auto offset = machine.cpu.reg(abi.arg5);
+    const bool is_fixed = (flags & fixed) != 0;
+    const bool is_anonymous = (flags & anonymous) != 0;
+    if (length == 0 || length > mapping_size || prot > 7 || (prot & 6U) == 6U ||
+        (flags & private_map) == 0 || (flags & ~(private_map | fixed | anonymous)) != 0 ||
+        base % guest_page_size != 0 || offset % guest_page_size != 0) return error(EINVAL);
+    if (is_anonymous && (offset != 0 || static_cast<std::uint32_t>(fd) != 0xffffffffU ||
+                         (prot & exec) != 0)) return error(EINVAL);
+    if (is_anonymous && is_fixed && base == process.heap_base && length == guest_page_size && prot == 0) {
+        return machine.memory.guard_data_prefix(base, length) ? base : error(ENOMEM);
+    }
+
+    const auto size = page_round(length);
+    const auto address = is_fixed ? base : process.next_mapping;
+    if (!in_mapping_arena(address, size)) return error(ENOMEM);
+    std::span<const std::uint8_t> initial;
+    auto accessible = size;
+    if (!is_anonymous) {
+        if (fd < 3 || !is_open(process, fd)) return error(EBADF);
+        const auto& file = process.files[process.descriptors[fd - 3]->file].bytes;
+        if ((prot & exec) != 0 && !shared_elf(file, machine.profile)) return error(ENOEXEC);
+        accessible = offset < file.size() ? std::min(size, page_round(file.size() - offset)) : 0;
+        if (accessible != 0) initial = std::span(file).subspan(offset, std::min(size, file.size() - offset));
+    }
+    const auto access = accessible == 0 ? 0U : static_cast<unsigned>(prot);
+    const auto mapped = is_fixed ? machine.memory.replace(address, size, access, initial) :
+                                   machine.memory.map(address, size, access, initial);
+    if (!mapped) return error(ENOMEM);
+    // Musl reserves whole images with a file mapping which can extend past
+    // EOF. Full pages beyond EOF remain inaccessible until replaced.
+    if (accessible != 0 && accessible < size) {
+        machine.memory.protect(address + accessible, size - accessible, 0);
+    }
+    if (is_fixed) forget_changed_mappings(process, address, size);
+    else {
+        process.next_mapping += size;
+        if (is_anonymous) process.mappings.emplace(address, size);
+    }
+    return address;
+}
+
 std::optional<std::uint64_t> process_call(Machine& machine, const LinuxRegisters& abi, std::uint64_t number) {
     auto& process = *machine.process;
     auto& memory = machine.memory;
     const auto a0 = machine.cpu.reg(abi.result);
     const auto a1 = machine.cpu.reg(abi.arg1);
     const auto a2 = machine.cpu.reg(abi.arg2);
+    if (process.dynamic) {
+        switch (number) {
+        case 25: { // F_GETFD and F_SETFD on staged descriptors.
+            if (a0 < 3 || !is_open(process, a0)) return error(EBADF);
+            auto& descriptor = *process.descriptors[a0 - 3];
+            if (a1 == 1) return descriptor.close_on_exec ? 1 : 0;
+            if (a1 != 2 || a2 > 1) return error(EINVAL);
+            descriptor.close_on_exec = a2 != 0;
+            return 0;
+        }
+        case 80: return stat_input(memory, process, a0, a1);
+        case 215: {
+            if (a0 % guest_page_size != 0 || a1 == 0 || a1 > mapping_size) return error(EINVAL);
+            const auto size = page_round(a1);
+            if (!in_mapping_arena(a0, size) || !memory.unmap(a0, size)) return error(EINVAL);
+            forget_changed_mappings(process, a0, size);
+            return 0;
+        }
+        case 222: return map_dynamic(machine, abi, a0, a1, a2);
+        case 226: {
+            if (a0 % guest_page_size != 0 || a1 > mapping_size || (a2 & ~std::uint64_t{data_permissions}) != 0) {
+                return error(EINVAL);
+            }
+            if (a1 == 0) return 0;
+            const auto size = page_round(a1);
+            if (((a2 & 1U) != 0 && !memory.allows(a0, size, Access::read)) ||
+                ((a2 & 2U) != 0 && !memory.allows(a0, size, Access::write))) return error(EACCES);
+            if (!memory.protect(a0, size, static_cast<unsigned>(a2))) return error(ENOMEM);
+            forget_changed_mappings(process, a0, size);
+            return 0;
+        }
+        case 283: { // membarrier, restricted to the single guest thread.
+            constexpr std::uint64_t expedited = 8, register_expedited = 16;
+            if (a1 != 0) return error(EINVAL);
+            if (a0 == 0) return expedited | register_expedited;
+            if (a0 == register_expedited) {
+                process.private_barrier_registered = true;
+                return 0;
+            }
+            if (a0 != expedited) return error(EINVAL);
+            // Execution is synchronous, with no peer guest thread to fence.
+            return process.private_barrier_registered ? 0 : error(EPERM);
+        }
+        default: break;
+        }
+    }
     switch (number) {
     case 29: return error(is_open(process, a0) ? ENOTTY : EBADF); // No terminal or device ioctls.
     case 56: return open_input(machine, process, a0, a1, a2); // openat
